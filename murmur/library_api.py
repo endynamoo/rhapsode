@@ -12,10 +12,12 @@ import posixpath
 import re
 import shutil
 import threading
+import uuid
 import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
@@ -61,6 +63,27 @@ def create_doc(payload: TextIn) -> dict:
     return doc
 
 
+def _publish(target: Path, write) -> None:
+    """Write through a temp file only this call uses, then move it into place.
+
+    Opening a scanned page asks for the page image and its word boxes at once, and both
+    render the same page. With one shared `.tmp` name the second writer's replace found
+    the file already moved (a 500), or published the other's half-written bytes.
+    """
+    tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex[:10]}.tmp")
+    try:
+        write(tmp)
+        try:
+            tmp.replace(target)
+        except OSError:
+            # Windows refuses to replace a file another request is reading. Both
+            # writers rendered the same page, so the one already there is as good.
+            if not target.exists():
+                raise
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 @router.post("/api/docs/upload")
 async def upload_doc(file: UploadFile = File(...)) -> dict:
     if file.size and file.size > MAX_UPLOAD:
@@ -78,7 +101,9 @@ async def upload_doc(file: UploadFile = File(...)) -> dict:
     filename = file.filename or "document"
     suffix = Path(filename).suffix.lower()
     try:
-        title, body, meta = extract.extract_upload(filename, data)
+        # Off the event loop: a scanned PDF is OCR'd page by page here, which took
+        # minutes during which audio, health checks and every other request waited.
+        title, body, meta = await run_in_threadpool(extract.extract_upload, filename, data)
     except extract.ExtractError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ocr.OCRUnavailable as exc:
@@ -255,9 +280,7 @@ def _render_page_png(doc_id: str, page: int, dpi: int) -> Path | None:
             pdf.close()
         except Exception:
             return None
-    tmp = cached.with_suffix(".tmp")
-    image.save(tmp, format="PNG")
-    tmp.replace(cached)
+    _publish(cached, lambda tmp: image.save(tmp, format="PNG"))
     return cached
 
 
@@ -331,9 +354,7 @@ def doc_page_words(doc_id: str, page: int):
             payload["words"] = boxes
             payload["origin"] = "ocr"
 
-    tmp = cache.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
-    tmp.replace(cache)
+    _publish(cache, lambda tmp: tmp.write_text(json.dumps(payload, ensure_ascii=False), "utf-8"))
     return payload
 
 
@@ -405,6 +426,19 @@ def _color(value: str, fallback: str) -> str:
     return value if re.fullmatch(r"#[0-9a-fA-F]{6}", value or "") else fallback
 
 
+# Types a browser renders as a document that can run script. SVG stays an image type
+# (books use it for covers and figures); the CSP sandbox below covers it when opened
+# on its own.
+_ACTIVE_MEDIA = {
+    "text/html", "application/xhtml+xml", "application/xml", "text/xml",
+    "text/javascript", "application/javascript", "application/x-javascript",
+}
+_ASSET_CSP = (
+    "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    "font-src 'self' data:; sandbox"
+)
+
+
 @router.get("/api/docs/{doc_id}/epub/{asset:path}")
 def epub_asset(doc_id: str, asset: str):
     """Serve images, CSS and fonts from inside the EPUB archive."""
@@ -418,14 +452,27 @@ def epub_asset(doc_id: str, asset: str):
         raise HTTPException(status_code=404, detail="The original file is missing")
     try:
         with zipfile.ZipFile(source) as archive:
-            data = archive.read(asset)
+            data = extract.read_member(archive, asset)
+    except extract.MemberTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except (KeyError, zipfile.BadZipFile, OSError) as exc:
         raise HTTPException(status_code=404, detail="Asset not found") from exc
     media = mimetypes.guess_type(asset)[0] or "application/octet-stream"
+    if media.split(";")[0].strip().lower() in _ACTIVE_MEDIA:
+        # Markup inside the book is only ever shown through /chapter, which strips it
+        # and wraps it in a CSP. Served raw, on this origin, an .xhtml with a script
+        # opened in its own tab could read the library and the settings.
+        media = "text/plain; charset=utf-8"
     return Response(
         content=data,
         media_type=media,
-        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            # Images, CSS and fonts ignore this; anything rendered as a document gets
+            # no script, no network and an opaque origin.
+            "Content-Security-Policy": _ASSET_CSP,
+        },
     )
 
 
@@ -458,7 +505,9 @@ def doc_chapter(
     href = files[chapter]
     try:
         with zipfile.ZipFile(source) as archive:
-            raw = archive.read(href)
+            raw = extract.read_member(archive, href)
+    except extract.MemberTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except (KeyError, zipfile.BadZipFile, OSError) as exc:
         raise HTTPException(status_code=404, detail="Chapter not found") from exc
 
@@ -482,7 +531,8 @@ def doc_chapter(
     def safe_css(text: str) -> str:
         text = re.sub(r"@import[^;]*;?", "", text, flags=re.I)
         text = re.sub(r"url\(\s*['\"]?https?://[^)]*\)", "none", text, flags=re.I)
-        return text.replace("</style", "<\\/style")
+        # Case-insensitive: the browser ends a style block at </STYLE too.
+        return re.sub(r"</(style)", r"<\\/\1", text, flags=re.I)
 
     head_bits: list[str] = []
     for tag in soup.find_all("style"):

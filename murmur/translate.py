@@ -42,12 +42,32 @@ _DISCOVERY_TTL = 30.0
 _discovery: tuple[float, tuple[str, str] | None] | None = None
 
 
-def _saved_url() -> str:
-    """The endpoint the reader connected in Settings or the first-run screen."""
+def is_loopback_url(url: str) -> bool:
+    """An http URL whose host is exactly this machine, with no credentials in it."""
     try:
-        return str(store.get_settings().get("translateUrl") or "").strip()
+        parts = urlsplit((url or "").strip())
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "http"
+        and not parts.username
+        and not parts.password
+        and (parts.hostname or "").lower() in config.LOOPBACK
+    )
+
+
+def _saved_url() -> str:
+    """The endpoint the reader connected in Settings or the first-run screen.
+
+    Only a loopback one. `check_url` refuses anything else at connect time, but the
+    setting can also be written straight through PUT /api/settings; a value that
+    points off the machine would have every sentence of the book POSTed there.
+    """
+    try:
+        saved = str(store.get_settings().get("translateUrl") or "").strip()
     except Exception:  # pragma: no cover - a store that is not open yet
         return ""
+    return saved if saved and is_loopback_url(saved) else ""
 
 
 def reset_discovery() -> None:
@@ -592,7 +612,12 @@ class TranslatorChain:
             if chosen is self.local and self.http.available():
                 self.local.last_error = str(exc)
                 return self.http.translate(text, target, source)
-            raise
+            if isinstance(exc, TranslateError):
+                raise
+            # Anything else (the on-device server would not start, a socket error) is
+            # still "translation is not working", which the reader is told about and
+            # reads on in the original language - not a 500 that stops playback.
+            raise TranslateUnavailable(f"Translation stopped working: {exc}") from exc
 
 
 translator = TranslatorChain()

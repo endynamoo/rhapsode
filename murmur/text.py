@@ -198,20 +198,122 @@ def _proportional(tokens: list[str], start: float, end: float) -> list[dict]:
     return out
 
 
-def align_words(text: str, groups: list[tuple[float, float]], duration: float) -> list[dict]:
-    """Map phoneme word-groups onto the source words."""
+# Stress and length marks differ between a word said alone and in a sentence; the
+# comparison below is about which sounds, not how they are stressed.
+_PHONE_NOISE = re.compile(r"[ˈˌːˑ\s]")
+
+# Cost of giving a word one group more or fewer than it phonemizes to on its own,
+# against the cost of the spelled-out sounds differing in length. A count is almost
+# always right; length only breaks ties between partitions with the same counts.
+_COUNT_COST = 1.0
+_LENGTH_COST = 0.35
+# How many groups past its own count a word may absorb when the counts disagree.
+_SLACK = 3
+
+
+def _phones(value: str) -> str:
+    return _PHONE_NOISE.sub("", value)
+
+
+def _partition(
+    expected: list[list[str]], actual: list[str]
+) -> list[tuple[int, int]] | None:
+    """Give each word a run of consecutive groups, matching what it should sound like.
+
+    `expected[i]` is word i phonemized on its own, split into groups; `actual` is the
+    groups the model spoke. Returns one (first, count) per word, or None when no
+    monotone partition exists. A monotone DP: words keep their order, every group
+    belongs to exactly one word, and a word may own none (a dash the phonemizer drops).
+    """
+    n, m = len(expected), len(actual)
+    inf = float("inf")
+    spoken = [_phones(g) for g in actual]
+    cost = [[inf] * (m + 1) for _ in range(n + 1)]
+    back = [[0] * (m + 1) for _ in range(n + 1)]
+    cost[0][0] = 0.0
+    for i in range(1, n + 1):
+        want = expected[i - 1]
+        want_len = len(_phones("".join(want)))
+        reach = len(want) + _SLACK
+        for j in range(0, m + 1):
+            best, best_k = inf, -1
+            joined = ""
+            for k in range(0, min(j, reach) + 1):
+                if k:
+                    joined = spoken[j - k] + joined
+                prev = cost[i - 1][j - k]
+                if prev == inf:
+                    continue
+                c = prev + _COUNT_COST * abs(k - len(want))
+                if want_len or joined:
+                    c += _LENGTH_COST * abs(len(joined) - want_len) / max(want_len, len(joined), 1)
+                if c < best:
+                    best, best_k = c, k
+            cost[i][j] = best
+            back[i][j] = best_k
+    if cost[n][m] == inf:
+        return None
+    spans: list[tuple[int, int]] = []
+    j = m
+    for i in range(n, 0, -1):
+        k = back[i][j]
+        spans.append((j - k, k))
+        j -= k
+    spans.reverse()
+    return spans
+
+
+def align_words(
+    text: str,
+    groups: list[tuple],
+    duration: float,
+    phonemize=None,
+) -> list[dict]:
+    """Map the model's phoneme word-groups onto the source words.
+
+    `groups` are (start, end) or (start, end, phonemes). With `phonemize` (word ->
+    phoneme string) and phonemes on the groups, every word is matched to the groups
+    it actually produced, so "In 1984, Dr. Smith paid $3.50" still marks each word
+    when it is said - "1984," owns three groups, "$3.50" five. Without it, a count
+    mismatch falls back to spreading the words by length, which is a guess.
+    """
     tokens = tokenize(text)
     if not tokens:
         return []
     if not groups:
         return _proportional(tokens, 0.0, duration or 1.0)
-    if len(groups) == len(tokens):
-        return [
-            {"text": t, "start": round(g[0], 3), "end": round(g[1], 3)}
-            for t, g in zip(tokens, groups)
-        ]
-    # Numbers, dates and symbols expand into more phoneme groups than words.
-    return _proportional(tokens, groups[0][0], groups[-1][1])
+
+    spans = None
+    if phonemize is not None and all(len(g) >= 3 for g in groups):
+        try:
+            expected = [phonemize(t.strip()).split() for t in tokens]
+        except Exception:
+            expected = None
+        if expected is not None:
+            spans = _partition(expected, [str(g[2]) for g in groups])
+
+    if spans is None:
+        if len(groups) == len(tokens):
+            spans = [(i, 1) for i in range(len(tokens))]
+        else:
+            # Numbers, dates and symbols expand into more phoneme groups than words.
+            return _proportional(tokens, groups[0][0], groups[-1][1])
+
+    words: list[dict] = []
+    for index, (token, (first, count)) in enumerate(zip(tokens, spans)):
+        if count:
+            start, end = float(groups[first][0]), float(groups[first + count - 1][1])
+        else:
+            # Silent in the audio (a dash the phonemizer drops). Give it no time of its
+            # own: it starts with the next spoken word, so a reader looking up "the
+            # word at t" lands on the word being heard, never on the dash.
+            following = next((s for s in spans[index + 1:] if s[1]), None)
+            if following is not None:
+                start = end = float(groups[following[0]][0])
+            else:
+                start = end = float(groups[-1][1])
+        words.append({"text": token, "start": round(start, 3), "end": round(end, 3)})
+    return words
 
 
 def word_count(text: str) -> int:

@@ -13,9 +13,10 @@ from __future__ import annotations
 import contextlib
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from . import __version__, film, ocr, store
+from . import __version__, access, film, ocr, store
 from .backends import detect
 from .engine import cache_stats, engine
 from .film_api import router as film_router
@@ -30,6 +31,23 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(title="Rhapsode Engine", docs_url=None, redoc_url=None, lifespan=_lifespan)
 app.include_router(film_router)
+
+
+@app.middleware("http")
+async def sidecar_guard(request: Request, call_next):
+    """The main server's browser guards, for a sidecar that only listens on loopback.
+
+    Binding to loopback keeps the LAN out, not a web page the user has open: a
+    cross-site `no-cors` POST reaches 127.0.0.1 all the same (FastAPI reads a body
+    with no Content-Type as JSON), and a rebound DNS name can read the answers.
+    Refuse writes from another site and any Host that is not this machine.
+    """
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and not access.same_origin(request):
+        return JSONResponse({"detail": "Refused: this request came from another site."},
+                            status_code=403)
+    if access.is_local(request) and not access.local_host_ok(request):
+        return JSONResponse({"detail": "Unexpected host header."}, status_code=403)
+    return await call_next(request)
 
 
 def _health() -> dict:

@@ -528,8 +528,12 @@ def _ocr_advice() -> str:
 
 
 @router.post("/api/ocr-clipboard")
-async def ocr_clipboard() -> dict:
-    """OCR the image on the clipboard and queue it for reading."""
+def ocr_clipboard() -> dict:
+    """OCR the image on the clipboard and queue it for reading.
+
+    A plain `def`, so FastAPI runs it in its thread pool: recognising a screenshot
+    takes seconds and must not hold the event loop that streams the audio.
+    """
     if not ocr.available():
         raise HTTPException(status_code=503, detail=_ocr_advice())
     data = ocr.clipboard_image()

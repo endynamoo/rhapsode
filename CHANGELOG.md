@@ -10,8 +10,39 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+### Security
+
+- **Markup inside an EPUB is never served as a live page.** The route that hands a chapter
+  its images and stylesheets also served the book's own `.xhtml` files as they were, on the
+  app's address, so a script in a book opened in its own tab could read the library and the
+  settings. Book markup now comes back as plain text, and every file from inside a book
+  carries a policy that forbids script and network access.
+- **An EPUB that expands to gigabytes is refused instead of filling memory.** Upload size
+  limited the compressed file only; a small book could unpack one part to tens of gigabytes.
+  Each part is now checked against 64 MB, and the whole book against 768 MB unpacked, with
+  a message saying which.
+- **A saved translation server must be on this machine.** Connecting one already required a
+  local address, but the setting could be written directly, after which every sentence was
+  sent wherever it pointed. A saved address that is not local is now ignored.
+- **The translation engine's archive is unpacked safely.** On macOS and Linux the
+  llama.cpp download was extracted with no filter, so a tampered archive could write
+  outside its folder.
+- **The engine sidecar refuses requests from other websites.** `python -m murmur.engine_api`
+  listens on this machine only, but a web page open in the browser could still send it
+  requests to repaint or delete film files. It now checks where a request came from, as
+  the main app does.
+- A style block in an EPUB chapter could be closed early with `</STYLE>` in capitals.
+  Harmless under the chapter's policy, now closed off as well.
+
 ### Fixed
 
+- **The word mark follows the voice through numbers, dates and prices.** Kokoro reports when
+  each sound is spoken, but a word like "1984," or "$3.50" is spoken as several words, and any
+  sentence holding one fell back to guessing every word's time from its length - so the mark
+  drifted ahead of or behind the voice for the whole sentence. Each word is now matched to the
+  sounds it actually produced, so "In 1984, Dr. Smith paid $3.50" is marked word for word, and
+  a dash that is not spoken is never the marked word. Clips cached before this are made again
+  the next time they are read.
 - **A missing voice model is reported before the TTS package is imported.** The engine imported
   `kokoro_onnx` first, so on a machine without the runtime stack the reader saw a
   `ModuleNotFoundError` instead of the actionable "Download it again" advice. CI runs the suite
@@ -20,6 +51,56 @@ phrased for a user, not for a diff reader.
   handler silently rejected anything under ten characters, so `a b c` looked ready and then did
   nothing when clicked (issue #148). Both use one rule now, and the hint reads
   "2 of 3 words - a sentence or two is enough".
+- **Languages chosen for your own translation server are remembered.** The setting is a
+  list, and the settings store dropped every list, so the choice never saved.
+- **A translator that breaks no longer stops the reading.** If the on-device translator
+  could not start (a large model on a small machine), every foreign sentence failed with
+  "Internal Server Error" and playback stopped. The sentence is now read as written, with
+  a note saying why it was not translated, and a start that times out no longer leaves a
+  llama-server running in the background for the next attempt to duplicate.
+- **Importing a scanned PDF no longer freezes the app.** The page-by-page text recognition
+  ran on the thread that serves everything else, so reading aloud, the status checks and
+  every other request waited for it. Clipboard OCR had the same problem.
+- **Opening a scanned page cannot fail on its own cache.** The page image and its word
+  boxes render the same page at once and used to collide on one temporary file.
+- **Repainting a scene keeps the old picture if the repaint fails,** and says why
+  (out of memory, engine stopped) instead of a bare server error.
+- **A chapter film that fails or is cancelled cleans up after itself.** Its scene clips,
+  subtitles and narration - gigabytes for a long chapter - stayed on disk until the book
+  was deleted. Cancel now also stops the narration instead of finishing every sentence
+  first, and a still that failed inside a film render no longer leaves Cinema on
+  "Painting...".
+- **A PDF that fails part-way reports the real reason on Windows.** The file stayed open,
+  so cleaning it up raised a permission error that replaced the actual message.
+- **An interrupted ffmpeg install no longer replaces a working ffmpeg.** A half-unpacked
+  copy was used as soon as its file existed; it now counts only once the install finishes.
+- **A search model download that is cut short is not kept.** A connection that closed early
+  left a short model file that counted as present and could not be repaired from Settings.
+- **Stills switch from placeholders once the engine finishes installing,** instead of after
+  a restart, and a painter that is running reports its own error instead of a misleading
+  "close the other GPU job".
+- **A book imported while the search index finishes is still indexed.**
+- **Cancelling an export that is waiting its turn stops it before it starts.**
+- **A sentence fetched for one book can no longer play in another.** A sentence still being
+  prepared when you opened another book (or changed voice, or turned translation on or off)
+  was kept as the new book's sentence at the same position, so it played the old book's
+  audio with its word marks over the new text.
+- **A search result in the book you are listening to moves the voice, not just the mark.**
+  The old sentence kept playing with its timings drawn across the new one, and the sentence
+  after it - not the one you chose - played next.
+- **On a PDF page, the word box no longer sits one word too far.** A sentence that starts
+  with a dash, a quotation mark or a bullet shifted every box after it for the whole
+  sentence.
+- **With translation on, the page caption and the word box each follow their own text.**
+  The caption shows the translation and the box marks the original; each was given the
+  other's position.
+- **Late answers no longer land in the wrong place:** a slow PDF page's word boxes on
+  another PDF, a stills prefetch on another book's scene, or the first of two books
+  clicked quickly opening instead of the second.
+- **An export is saved once.** A slow status check could save the file twice, the second
+  attempt failing with "The export file could not be read".
+- **A setting that fails to save is not announced as changed,** and the ffmpeg and stills
+  setup buttons no longer stay greyed out after a failed or lost download.
 
 ## [0.3.6-beta] - 2026-11-26
 

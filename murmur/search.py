@@ -775,6 +775,11 @@ def _run(delay: float = 0.0) -> None:
         with _work_lock:
             _work.update(running=False, current=None, finished=time.time())
             _force_all = False
+            # A book queued while the embeddings were backfilled saw "running" and was
+            # promised a pass; this worker had already decided it was done.
+            restart = bool(_queued) and not _stop.is_set()
+        if restart:
+            start_background()
 
 
 # --------------------------------------------------------------------- status

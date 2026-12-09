@@ -92,13 +92,18 @@ class TTSEngine:
 
     # -- synthesis ---------------------------------------------------------
     def _key(self, text: str, voice: str) -> str:
-        raw = f"kokoro-v1.0|g2p2|{self._model_version}|{voice}|{text}"
+        raw = f"kokoro-v1.0|g2p2|align2|{self._model_version}|{voice}|{text}"
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:26]
 
     @staticmethod
-    def _groups(timings) -> list[tuple[float, float]]:
-        groups: list[list[float]] = []
-        current: list[float] | None = None
+    def _groups(timings) -> list[tuple[float, float, str]]:
+        """Fold phoneme timings into word groups: (start, end, phonemes).
+
+        The phonemes ride along so `align_words` can tell which source word each
+        group belongs to when a number or a date expands into several.
+        """
+        groups: list[list] = []
+        current: list | None = None
         for t in timings:
             if not t.phoneme.strip():
                 if current:
@@ -106,12 +111,34 @@ class TTSEngine:
                     current = None
                 continue
             if current is None:
-                current = [float(t.start), float(t.end)]
+                current = [float(t.start), float(t.end), t.phoneme]
             else:
                 current[1] = float(t.end)
+                current[2] += t.phoneme
         if current:
             groups.append(current)
-        return [(g[0], g[1]) for g in groups]
+        return [(g[0], g[1], g[2]) for g in groups]
+
+    def _word_phonemizer(self, lang: str):
+        """word -> phonemes, the way the model's own tokenizer says it, or None.
+
+        Only for the espeak languages: Japanese and Chinese go through misaki and
+        have no spaces to split words on, so there is nothing to align per word.
+        """
+        if lang.split("-")[0] in {"ja", "zh"}:
+            return None
+        tokenizer = getattr(self._model, "tokenizer", None)
+        phonemize = getattr(tokenizer, "phonemize", None)
+        if phonemize is None:
+            return None
+        cache: dict[str, str] = {}
+
+        def one(word: str) -> str:
+            if word not in cache:
+                cache[word] = phonemize(word, lang)
+            return cache[word]
+
+        return one
 
     def _phonemize(self, text: str, lang: str) -> str | None:
         """Kokoro's bundled espeak cannot handle Japanese or Chinese; use misaki."""
@@ -222,7 +249,9 @@ class TTSEngine:
         import soundfile as sf
 
         duration = float(len(audio)) / float(sample_rate)
-        words = textmod.align_words(text, self._groups(timings), duration)
+        words = textmod.align_words(
+            text, self._groups(timings), duration, self._word_phonemizer(lang)
+        )
 
         meta = {
             "key": key,

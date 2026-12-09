@@ -76,7 +76,17 @@ class UnpackTests(unittest.TestCase):
         (ffmpeg.install_root() / "bin").mkdir(parents=True)
         managed = ffmpeg.install_root() / "bin" / "ffmpeg.exe"
         managed.write_bytes(b"MZ")
+        ffmpeg.marker_path().write_text("{}", encoding="utf-8")
         self.assertEqual(str(managed), config.find_tool("ffmpeg"))
+
+    def test_an_unfinished_install_does_not_take_over_from_path(self) -> None:
+        # No marker: the unpack was interrupted (disk full), so ffmpeg.exe may be
+        # truncated. A working ffmpeg on PATH must still be used.
+        (ffmpeg.install_root() / "bin").mkdir(parents=True)
+        (ffmpeg.install_root() / "bin" / "ffmpeg.exe").write_bytes(b"MZ")
+        with mock.patch("shutil.which", return_value="C:/tools/ffmpeg.exe"):
+            self.assertEqual("C:/tools/ffmpeg.exe", config.find_tool("ffmpeg"))
+        self.assertFalse(ffmpeg.installed())
 
 
 class StartTests(unittest.TestCase):

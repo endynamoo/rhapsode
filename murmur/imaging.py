@@ -440,6 +440,11 @@ class FluxPythonBackend(ImageBackend):
             raise ImageError("the painter produced no image")
         except Exception as exc:  # noqa: BLE001 - fall back to a one-shot run
             self._last_error = str(exc)
+            if getattr(worker, "alive", False):
+                # A painter that is up and answered with an error has told us the real
+                # cause. A one-shot run beside it only meets the VRAM it still holds and
+                # reports "refusing to paint: close the other GPU job" instead.
+                raise exc if isinstance(exc, ImageError) else ImageError(str(exc)) from exc
         self._run_once(script, job)
 
     def _run_once(self, script: Path, job: dict) -> None:
@@ -520,6 +525,7 @@ def restart_painter() -> dict:
     button calls.
     """
     shutdown()
+    image_gen.forget_backend()
     return painter_info()
 
 def ram_info() -> dict:
@@ -734,6 +740,19 @@ class FilmImages:
                 self._backend = PlaceholderBackend()
                 self._model_key = key
             return self._backend
+
+    def forget_backend(self) -> None:
+        """Choose the backend again on the next still.
+
+        The choice is cached for the life of the process, so a reader who opened
+        Cinema while the stills engine was still installing kept the placeholder -
+        and its reason - until they restarted the app.
+        """
+        global _PLACEHOLDER_WHY
+        with self._backend_lock:
+            self._backend = None
+            self._model_key = None
+        _PLACEHOLDER_WHY = None
 
     def warm(self) -> bool:
         """Load the backend's model without a job, so the first still is a paint.

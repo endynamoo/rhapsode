@@ -166,8 +166,14 @@ def _download_files() -> None:
                         written += len(block)
                         with _lock:
                             _download["progress"] = min(0.99, (done + written) / expected)
+                declared = int(response.headers.get("Content-Length") or 0)
             if written == 0:
                 raise OSError(f"{remote} came back empty")
+            if declared and written != declared:
+                # A connection that closes early ends the read with no error; published,
+                # the short file counted as "present" and could never be repaired.
+                part.unlink(missing_ok=True)
+                raise OSError(f"{remote} was cut off ({written} of {declared} bytes); try again")
             part.replace(target)
             done += written
         (base / META_FILE).write_text(
@@ -187,6 +193,8 @@ def _download_files() -> None:
         )
         with _lock:
             _download.update(state="idle", progress=1.0, error="")
+        # A load that failed before (on missing or broken files) is not the answer now.
+        reset()
     except Exception as exc:  # network, disk, HTTP status
         for path in paths.values():
             path.with_name(path.name + ".part").unlink(missing_ok=True)
