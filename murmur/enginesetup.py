@@ -209,6 +209,13 @@ def _adopt_profile() -> None:
     # this process, not in the image venv). Fetch them now so the first polished still does
     # not wait on them, and never let that failure touch the setup result.
     threading.Thread(target=_prefetch_detectors, name="detectors", daemon=True).start()
+    # Anything that chose the placeholder while the engine was installing chooses again.
+    try:
+        from . import imaging
+
+        imaging.image_gen.forget_backend()
+    except Exception:  # noqa: BLE001 - a restart still picks it up
+        pass
 
 
 def _prefetch_detectors() -> None:

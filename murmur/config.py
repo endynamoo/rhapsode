@@ -165,8 +165,12 @@ def find_tool(name: str) -> str | None:
     # A copy this app installed itself wins over whatever PATH happens to hold: it is the
     # version the setup verified, and on Windows a packaged reader has no PATH entry at all.
     if name in {"ffmpeg", "ffprobe"}:
-        managed = HOME / "tools" / "ffmpeg" / "bin" / f"{name}.exe"
-        if managed.is_file():
+        root = HOME / "tools" / "ffmpeg"
+        managed = root / "bin" / f"{name}.exe"
+        # Only a copy whose install finished: the marker is written last, so a disk-full
+        # or interrupted unpack (a truncated ffmpeg.exe) does not take over from a good
+        # ffmpeg on PATH.
+        if managed.is_file() and (root / "ffmpeg-ready.json").is_file():
             return str(managed)
     found = shutil.which(name)
     if found:

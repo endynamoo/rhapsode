@@ -15,6 +15,7 @@ Windows only: macOS and Linux take ffmpeg from their package manager, and macOS 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import zipfile
 from pathlib import Path
@@ -53,7 +54,7 @@ def installed() -> bool:
 
 
 def available() -> bool:
-    return managed_path("ffmpeg") is not None or bool(config.find_tool("ffmpeg"))
+    return installed() or bool(config.find_tool("ffmpeg"))
 
 
 def state() -> dict:
@@ -116,6 +117,8 @@ def _fetch() -> None:
     if archive.stat().st_size < MIN_BYTES:
         archive.unlink(missing_ok=True)
         raise RuntimeError("the ffmpeg download was truncated; try again")
+    # A reinstall replaces the binaries: until it finishes, the copy is not "ready".
+    marker_path().unlink(missing_ok=True)
     _unpack(archive)
     archive.unlink(missing_ok=True)
     if managed_path("ffmpeg") is None:
@@ -146,9 +149,14 @@ def _unpack(archive: Path) -> None:
                 continue
             if info.is_dir():
                 continue
-            with bundle.open(info) as source, open(target, "wb") as handle:
-                while True:
-                    block = source.read(1 << 20)
-                    if not block:
-                        break
-                    handle.write(block)
+            partial = target.with_name(target.name + ".part")
+            try:
+                with bundle.open(info) as source, open(partial, "wb") as handle:
+                    while True:
+                        block = source.read(1 << 20)
+                        if not block:
+                            break
+                        handle.write(block)
+                os.replace(partial, target)
+            finally:
+                partial.unlink(missing_ok=True)

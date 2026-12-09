@@ -140,6 +140,10 @@ _EXPORT_LOCK = threading.Lock()
 
 def _export_worker(job_id: str, doc: dict, voice: str) -> None:
     job = JOBS[job_id]
+    if job.get("cancelled"):
+        # Cancelled while it waited behind another export: never start it.
+        job["state"] = "cancelled"
+        return
     job["state"] = "running"
     units = doc["units"]
     job["total"] = len(units)
@@ -151,6 +155,9 @@ def _export_worker(job_id: str, doc: dict, voice: str) -> None:
         pieces: list[np.ndarray] = []
         sample_rate = config.SAMPLE_RATE
         for index, unit in enumerate(units):
+            if job.get("cancelled"):
+                job["state"] = "cancelled"
+                return
             prepared = speak.prepare(unit, voice, translate_on)
             meta = engine.synthesize(prepared["text"], voice)
             data, sample_rate = sf.read(meta["path"], dtype="float32")
@@ -222,7 +229,7 @@ def start_export(doc_id: str, payload: dict | None = None) -> dict:
             _EXPORT_LOCK.release()
 
     threading.Thread(target=_run, daemon=True).start()
-    return JOBS[job_id]
+    return dict(JOBS[job_id])
 
 
 @app.get("/api/export/{job_id}")
@@ -230,7 +237,9 @@ def export_status(job_id: str) -> dict:
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Export not found")
-    return job
+    # A copy: the worker adds keys (file, mime, error) while the response is encoded,
+    # and iterating the live dict then raises "dictionary changed size".
+    return dict(job)
 
 
 def export_name(job: dict) -> str:

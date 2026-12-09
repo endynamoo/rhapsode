@@ -68,6 +68,15 @@ phrased for a user, not for a diff reader.
   "Painting...".
 - **A PDF that fails part-way reports the real reason on Windows.** The file stayed open,
   so cleaning it up raised a permission error that replaced the actual message.
+- **An interrupted ffmpeg install no longer replaces a working ffmpeg.** A half-unpacked
+  copy was used as soon as its file existed; it now counts only once the install finishes.
+- **A search model download that is cut short is not kept.** A connection that closed early
+  left a short model file that counted as present and could not be repaired from Settings.
+- **Stills switch from placeholders once the engine finishes installing,** instead of after
+  a restart, and a painter that is running reports its own error instead of a misleading
+  "close the other GPU job".
+- **A book imported while the search index finishes is still indexed.**
+- **Cancelling an export that is waiting its turn stops it before it starts.**
 
 ## [0.3.6-beta] - 2026-11-26
 

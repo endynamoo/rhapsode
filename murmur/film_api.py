@@ -239,7 +239,7 @@ def film_status(job_id: str) -> dict:
     job = film.JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Film job not found")
-    return job
+    return dict(job)  # the worker mutates the live one while it is encoded
 
 
 @router.get("/api/film/{job_id}/video")
