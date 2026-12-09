@@ -12,10 +12,12 @@ import posixpath
 import re
 import shutil
 import threading
+import uuid
 import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
@@ -61,6 +63,27 @@ def create_doc(payload: TextIn) -> dict:
     return doc
 
 
+def _publish(target: Path, write) -> None:
+    """Write through a temp file only this call uses, then move it into place.
+
+    Opening a scanned page asks for the page image and its word boxes at once, and both
+    render the same page. With one shared `.tmp` name the second writer's replace found
+    the file already moved (a 500), or published the other's half-written bytes.
+    """
+    tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex[:10]}.tmp")
+    try:
+        write(tmp)
+        try:
+            tmp.replace(target)
+        except OSError:
+            # Windows refuses to replace a file another request is reading. Both
+            # writers rendered the same page, so the one already there is as good.
+            if not target.exists():
+                raise
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 @router.post("/api/docs/upload")
 async def upload_doc(file: UploadFile = File(...)) -> dict:
     if file.size and file.size > MAX_UPLOAD:
@@ -78,7 +101,9 @@ async def upload_doc(file: UploadFile = File(...)) -> dict:
     filename = file.filename or "document"
     suffix = Path(filename).suffix.lower()
     try:
-        title, body, meta = extract.extract_upload(filename, data)
+        # Off the event loop: a scanned PDF is OCR'd page by page here, which took
+        # minutes during which audio, health checks and every other request waited.
+        title, body, meta = await run_in_threadpool(extract.extract_upload, filename, data)
     except extract.ExtractError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ocr.OCRUnavailable as exc:
@@ -255,9 +280,7 @@ def _render_page_png(doc_id: str, page: int, dpi: int) -> Path | None:
             pdf.close()
         except Exception:
             return None
-    tmp = cached.with_suffix(".tmp")
-    image.save(tmp, format="PNG")
-    tmp.replace(cached)
+    _publish(cached, lambda tmp: image.save(tmp, format="PNG"))
     return cached
 
 
@@ -331,9 +354,7 @@ def doc_page_words(doc_id: str, page: int):
             payload["words"] = boxes
             payload["origin"] = "ocr"
 
-    tmp = cache.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
-    tmp.replace(cache)
+    _publish(cache, lambda tmp: tmp.write_text(json.dumps(payload, ensure_ascii=False), "utf-8"))
     return payload
 
 

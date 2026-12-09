@@ -90,6 +90,7 @@ _STATE = {"running": False, "done": False, "error": None, "variant": "",
 # Reentrant: state() takes the lock too, and the early returns below call it while
 # holding it - a plain Lock made the second call deadlock (found by tests, 2026-11-25).
 _lock = threading.RLock()
+_start_lock = threading.Lock()  # one llama-server start at a time
 _download_thread: threading.Thread | None = None
 _server = None            # proc.spawn handle
 _server_url: str = ""
@@ -298,11 +299,21 @@ def endpoint() -> str:
 
 
 def ensure_server(timeout: float = 90.0) -> str:
-    """Start `llama-server` if needed and return its `/v1` URL. Raises on failure."""
+    """Start `llama-server` if needed and return its `/v1` URL. Raises on failure.
+
+    Starts are serialised by their own lock, and the wait for the model to load (up to
+    `timeout`) happens outside `_lock`, so `status()` answers while a 7B model loads.
+    Any failure stops the child and closes its log: a start that timed out used to leave
+    the server running with no URL, and the next sentence spawned another beside it.
+    """
     global _server, _server_url, _server_log
-    with _lock:
+    with _start_lock:
         if running() and _server_url:
             return _server_url
+        if _server is not None:
+            # Left over from a start that did not finish, or exited since: clear it
+            # before starting another, so there is never more than one.
+            stop()
         name = variant()
         if not installed(name):
             raise RuntimeError("the on-device translator is not installed")
@@ -310,29 +321,40 @@ def ensure_server(timeout: float = 90.0) -> str:
         if binary is None:  # pragma: no cover - installed() already checked
             raise RuntimeError("llama-server is missing")
         port = _free_port()
-        _server_log = open(runtime_root() / "llama-server.log", "a", encoding="utf-8")
+        log = open(runtime_root() / "llama-server.log", "a", encoding="utf-8")
         command = [
             str(binary), "--model", str(model_paths(name)[0]),
             "--host", "127.0.0.1", "--port", str(port),
             "--ctx-size", "2048", "--threads", str(max(2, (os.cpu_count() or 4) // 2)),
         ]
-        _server = proc.spawn(command, stdout=_server_log, stderr=_server_log,
-                             bufsize=1, encoding="utf-8", errors="replace")
+        try:
+            child = proc.spawn(command, stdout=log, stderr=log,
+                               bufsize=1, encoding="utf-8", errors="replace")
+        except BaseException:
+            log.close()
+            raise
+        with _lock:
+            _server, _server_log = child, log
         url = f"http://127.0.0.1:{port}/v1"
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if _server.poll() is not None:
-                raise RuntimeError(
-                    "llama-server exited while starting; see localmt/llama-server.log")
-            try:
-                with urllib.request.urlopen(f"{url}/models", timeout=2) as response:
-                    if response.status == 200:
-                        _server_url = url
-                        return url
-            except Exception:  # noqa: BLE001 - not ready yet
-                time.sleep(0.5)
-        raise RuntimeError("llama-server did not answer within "
-                           f"{int(timeout)} s (7B takes a few seconds to load)")
+        try:
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if child.poll() is not None:
+                    raise RuntimeError(
+                        "llama-server exited while starting; see localmt/llama-server.log")
+                try:
+                    with urllib.request.urlopen(f"{url}/models", timeout=2) as response:
+                        if response.status == 200:
+                            with _lock:
+                                _server_url = url
+                            return url
+                except Exception:  # noqa: BLE001 - not ready yet
+                    time.sleep(0.5)
+            raise RuntimeError("llama-server did not answer within "
+                               f"{int(timeout)} s (7B takes a few seconds to load)")
+        except BaseException:
+            stop()
+            raise
 
 
 def stop() -> None:

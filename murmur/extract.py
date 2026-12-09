@@ -142,12 +142,24 @@ def _toc_from_units(units: list[str]) -> list[dict]:
 
 
 def _pdf(path: Path) -> tuple[str, dict, list[str], list[list]]:
-    """Extract text, OCR pages with no text layer, and read the outline."""
-    import io
+    """Extract text, OCR pages with no text layer, and read the outline.
 
+    The document is closed on every path. A failure part-way (OCR unavailable on page
+    40) used to leave PDFium holding the temp file, so on Windows the cleanup's unlink
+    raised PermissionError and replaced the reader's 503 with a 500.
+    """
     import pypdfium2 as pdfium
 
     document = pdfium.PdfDocument(str(path))
+    try:
+        return _pdf_document(document)
+    finally:
+        document.close()
+
+
+def _pdf_document(document) -> tuple[str, dict, list[str], list[list]]:
+    import io
+
     total = len(document)
     if total == 0:
         document.close()
@@ -709,4 +721,9 @@ def extract_upload(filename: str, data: bytes) -> tuple[str, str, dict]:
                 raise _unreadable(suffix, exc) from exc
             raise
     finally:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            # Still held by a parser on Windows. A stray temp file is not worth
+            # replacing the reader's real error with this one.
+            pass

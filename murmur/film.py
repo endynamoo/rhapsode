@@ -1101,7 +1101,12 @@ def regenerate_scene(doc: dict, chapter: int, index: int, mode: str = "whole",
     path = scene_image_path(doc["id"], chapter, scene.index, model)
     if mode == "region" and rect and path.exists():
         return _regenerate_region(doc, chapter, scene, path, rect, prompt, seed, model)
-    path.unlink(missing_ok=True)
+    # Set the current still aside rather than delete it: if the repaint fails (out of
+    # memory, a timeout, the engine gone) the reader keeps the picture they had.
+    backup = path.with_name(path.name + ".bak")
+    had_still = path.exists()
+    if had_still:
+        os.replace(path, backup)
     use_seed = scene.seed + 100003 if seed is None else int(seed)
     try:
         ensure_scene_image(
@@ -1109,11 +1114,14 @@ def regenerate_scene(doc: dict, chapter: int, index: int, mode: str = "whole",
             prompt_override=(prompt.strip() or None), seed=use_seed,
         )
     except Exception as exc:
+        if had_still and backup.exists():
+            os.replace(backup, path)
         activity.finish(
             "failed", f"Scene {scene.index + 1} could not be repainted",
             error=str(exc).strip()[:300] or exc.__class__.__name__,
         )
         raise
+    backup.unlink(missing_ok=True)
     return path
 
 
@@ -1490,6 +1498,9 @@ def _narrate(doc: dict, chapter: int, voice: str, job: dict | None = None) -> tu
     clock = 0.0
 
     for step, index in enumerate(indices):
+        if job is not None and job.get("cancelled"):
+            # Cancel used to wait out every sentence of the chapter here.
+            raise RuntimeError("cancelled")
         prepared = speak.prepare(doc["units"][index], voice, translate_on)
         meta = engine.engine.synthesize(prepared["text"], voice)
         data, sample_rate = sf.read(meta["path"], dtype="float32")
@@ -1837,20 +1848,52 @@ def render_chapter(doc: dict, chapter: int, voice: str, job: dict) -> None:
             narration.unlink(missing_ok=True)
             job["state"] = "cancelled"
             return
-        output = _compose(doc["id"], chapter, scenes, timeline, narration, total_audio, job)
-        narration.unlink(missing_ok=True)
+        try:
+            output = _compose(doc["id"], chapter, scenes, timeline, narration, total_audio, job)
+        finally:
+            narration.unlink(missing_ok=True)
         _write_manifest(manifest, key)
         job["state"] = "done"
         job["phase"] = "done"
         job["file"] = str(output)
         job["title"] = f"{doc.get('title', 'Rhapsode')} — chapter {chapter + 1}"
-    except Exception as exc:  # pragma: no cover
+    except Exception as exc:
+        # Scene clips are encoded at 12 Mb/s; a long chapter that failed or was
+        # cancelled left gigabytes of them until the document was deleted.
+        _discard_intermediates(doc["id"], chapter)
+        if job.get("phase") == "images" and activity.snapshot().get("busy"):
+            # A still that failed inside a render left Cinema on "Painting..." until
+            # the next one began; the painter's own paths finish it, this one did not.
+            activity.finish(
+                "failed", "The chapter film stopped",
+                error=str(exc).strip()[:300] or exc.__class__.__name__,
+            )
         if job.get("cancelled"):
             job["state"] = "cancelled"
             job["phase"] = "cancelled"
             return
         job["state"] = "error"
         job["error"] = str(exc)
+
+
+def _discard_intermediates(doc_id: str, chapter: int) -> None:
+    """Remove what a chapter render leaves on the way: clips, subtitles, narration.
+
+    Stills live in `scenes/` and the finished film beside this folder; neither is
+    touched, so a failed render never costs the reader a picture they already have.
+    """
+    base = config.FILM_DIR / doc_id
+    work = base / f"chapter_{chapter}"
+    for pattern in ("clip_*.mp4", "subtitles.ass", "subtitles.srt"):
+        for path in work.glob(pattern):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    try:
+        (base / f"chapter_{chapter}_narration.wav").unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _ensure_film_worker() -> None:

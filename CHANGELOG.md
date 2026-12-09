@@ -49,6 +49,25 @@ phrased for a user, not for a diff reader.
   "2 of 3 words - a sentence or two is enough".
 - **Languages chosen for your own translation server are remembered.** The setting is a
   list, and the settings store dropped every list, so the choice never saved.
+- **A translator that breaks no longer stops the reading.** If the on-device translator
+  could not start (a large model on a small machine), every foreign sentence failed with
+  "Internal Server Error" and playback stopped. The sentence is now read as written, with
+  a note saying why it was not translated, and a start that times out no longer leaves a
+  llama-server running in the background for the next attempt to duplicate.
+- **Importing a scanned PDF no longer freezes the app.** The page-by-page text recognition
+  ran on the thread that serves everything else, so reading aloud, the status checks and
+  every other request waited for it. Clipboard OCR had the same problem.
+- **Opening a scanned page cannot fail on its own cache.** The page image and its word
+  boxes render the same page at once and used to collide on one temporary file.
+- **Repainting a scene keeps the old picture if the repaint fails,** and says why
+  (out of memory, engine stopped) instead of a bare server error.
+- **A chapter film that fails or is cancelled cleans up after itself.** Its scene clips,
+  subtitles and narration - gigabytes for a long chapter - stayed on disk until the book
+  was deleted. Cancel now also stops the narration instead of finishing every sentence
+  first, and a still that failed inside a film render no longer leaves Cinema on
+  "Painting...".
+- **A PDF that fails part-way reports the real reason on Windows.** The file stayed open,
+  so cleaning it up raised a permission error that replaced the actual message.
 
 ## [0.3.6-beta] - 2026-11-26
 

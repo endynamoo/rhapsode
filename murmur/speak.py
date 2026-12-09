@@ -63,6 +63,11 @@ def prepare(text: str, voice: str, enabled: bool = True) -> dict:
     except (translate.TranslateUnavailable, translate.TranslateError) as exc:
         result["error"] = str(exc)
         return result
+    except Exception as exc:  # noqa: BLE001 - read the original rather than stop
+        # Whatever went wrong in a backend, the sentence can still be spoken as written;
+        # the reader is told why it was not translated instead of playback stopping.
+        result["error"] = f"Translation failed, reading the original: {exc}"
+        return result
 
     result["source"] = output.get("source", "") or result["source"]
     if output.get("translated") and output.get("text"):

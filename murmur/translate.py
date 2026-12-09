@@ -612,7 +612,12 @@ class TranslatorChain:
             if chosen is self.local and self.http.available():
                 self.local.last_error = str(exc)
                 return self.http.translate(text, target, source)
-            raise
+            if isinstance(exc, TranslateError):
+                raise
+            # Anything else (the on-device server would not start, a socket error) is
+            # still "translation is not working", which the reader is told about and
+            # reads on in the original language - not a 500 that stops playback.
+            raise TranslateUnavailable(f"Translation stopped working: {exc}") from exc
 
 
 translator = TranslatorChain()
