@@ -77,6 +77,26 @@ phrased for a user, not for a diff reader.
   "close the other GPU job".
 - **A book imported while the search index finishes is still indexed.**
 - **Cancelling an export that is waiting its turn stops it before it starts.**
+- **A sentence fetched for one book can no longer play in another.** A sentence still being
+  prepared when you opened another book (or changed voice, or turned translation on or off)
+  was kept as the new book's sentence at the same position, so it played the old book's
+  audio with its word marks over the new text.
+- **A search result in the book you are listening to moves the voice, not just the mark.**
+  The old sentence kept playing with its timings drawn across the new one, and the sentence
+  after it - not the one you chose - played next.
+- **On a PDF page, the word box no longer sits one word too far.** A sentence that starts
+  with a dash, a quotation mark or a bullet shifted every box after it for the whole
+  sentence.
+- **With translation on, the page caption and the word box each follow their own text.**
+  The caption shows the translation and the box marks the original; each was given the
+  other's position.
+- **Late answers no longer land in the wrong place:** a slow PDF page's word boxes on
+  another PDF, a stills prefetch on another book's scene, or the first of two books
+  clicked quickly opening instead of the second.
+- **An export is saved once.** A slow status check could save the file twice, the second
+  attempt failing with "The export file could not be read".
+- **A setting that fails to save is not announced as changed,** and the ffmpeg and stills
+  setup buttons no longer stay greyed out after a failed or lost download.
 
 ## [0.3.6-beta] - 2026-11-26
 

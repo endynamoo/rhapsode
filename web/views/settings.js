@@ -152,6 +152,10 @@ export function createSettingsView(deps) {
     }
   }
 
+  /* Resolves true when the server stored the patch, false when it did not (the
+     reader has been told, and the real values are back on screen). Callers that
+     announce or act on the change check it, so a failed save is not followed by
+     a "done" toast. */
   async function saveSettings(patch) {
     try {
       state.settings = { ...state.settings, ...(await api('/api/settings', {
@@ -159,6 +163,7 @@ export function createSettingsView(deps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       })) };
+      return true;
     } catch (err) {
       // Callers update state and the switch before this runs, so a failed PUT used to
       // leave the UI describing a preference the server never stored - and it was gone
@@ -168,6 +173,7 @@ export function createSettingsView(deps) {
         state.settings = { ...state.settings, ...(await api('/api/settings')) };
         applySettings();
       } catch (_) {}
+      return false;
     }
   }
 

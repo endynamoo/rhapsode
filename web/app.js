@@ -65,6 +65,10 @@ const state = {
   autoScroll: true,
   clips: new Map(),
   pending: new Map(),
+  // Bumped whenever cached clips stop being valid (another document, voice or
+  // translation setting). A request started before the bump must not write back.
+  clipEpoch: 0,
+  openSeq: 0,
   durations: new Map(),
   wordTimes: new Map(),
   gen: 0,
@@ -90,7 +94,7 @@ const state = {
   pdfWords: null,
   pdfPage: -1,
   pdfUnitText: '',
-  pdfUnitStart: -1,
+  pdfUnitMap: null,
   pdfLastPos: 0,
   pseudoKey: '',
   pseudoTimes: [],
@@ -437,6 +441,18 @@ function hideEngineSetup() {
   if (box) box.hidden = true;
 }
 
+/* Give the setup controls back: every way the setup can end has to call this,
+   or the button and the tick box stay disabled until the app restarts. */
+function releaseEngineSetupControls() {
+  const get = $('#engineSetupGet');
+  if (get) get.disabled = false;
+  const install = $('#engineLocalInstall');
+  if (install) {
+    install.disabled = false;
+    install.checked = false;
+  }
+}
+
 async function startEngineSetup() {
   const progress = $('#engineSetupProgress');
   const log = $('#engineSetupLog');
@@ -446,10 +462,24 @@ async function startEngineSetup() {
   } catch (err) {
     toast(err.message, 'error');
     if (progress) progress.hidden = true;
+    releaseEngineSetupControls();
     return;
   }
+  let misses = 0;
   const timer = setInterval(async () => {
     const setup = await engineSetupStatus();
+    // engineSetupStatus answers {} when the call failed: one miss is a hiccup,
+    // not the end of a setup that takes many minutes.
+    if (!setup || setup.run === undefined) {
+      misses += 1;
+      if (misses >= 20) {
+        clearInterval(timer);
+        toast('Lost track of the stills setup. Settings shows how it ended.', 'error');
+        releaseEngineSetupControls();
+      }
+      return;
+    }
+    misses = 0;
     paintEngineSetup(setup);
     if (log) {
       log.textContent = ((setup.run && setup.run.lines) || []).slice(-6).join('\n');
@@ -462,6 +492,7 @@ async function startEngineSetup() {
     } else if (setup.run && setup.run.error && !setup.run.running) {
       clearInterval(timer);
       toast(`Stills setup stopped: ${setup.run.error}`, 'error');
+      releaseEngineSetupControls();
     }
   }, 1500);
 }
@@ -508,17 +539,35 @@ function paintFfmpeg(state) {
 }
 
 async function startFfmpegDownload() {
+  const get = $('#ffmpegGet');
+  const release = () => {
+    if (get) get.disabled = false;
+  };
   try {
     await api('/api/ffmpeg', { method: 'POST' });
   } catch (err) {
     toast(err.message, 'error');
+    release();
     return;
   }
+  let misses = 0;
   const timer = setInterval(async () => {
     const state = await ffmpegStatus();
+    // ffmpegStatus answers {} when the call failed; that is not "stopped running".
+    if (state.available === undefined) {
+      misses += 1;
+      if (misses >= 10) {
+        clearInterval(timer);
+        toast('Lost track of the ffmpeg download. Try again from Settings.', 'error');
+        release();
+      }
+      return;
+    }
+    misses = 0;
     paintFfmpeg(state);
     if (!state.running) {
       clearInterval(timer);
+      release();
       if (state.done || state.available) toast('ffmpeg is ready. MP3 export and films work now.');
       else if (state.error) toast(`ffmpeg download failed: ${state.error}`, 'error');
     }
@@ -933,13 +982,13 @@ function bindUI() {
   );
   $('#setPolish').addEventListener('click', async () => {
     const next = $('#setPolish').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ polishStills: next });
+    if (!(await saveSettings({ polishStills: next }))) return;
     applySettings();
     toast(next ? 'Polish pass on - each still is re-drawn once' : 'Polish pass off - stills are painted once');
   });
   $('#setWarmStills').addEventListener('click', async () => {
     const next = $('#setWarmStills').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ warmStills: next });
+    if (!(await saveSettings({ warmStills: next }))) return;
     applySettings();
     toast(next
       ? 'The stills engine will load when Cinema opens'
@@ -947,7 +996,7 @@ function bindUI() {
   });
   $('#setPolishFaces').addEventListener('click', async () => {
     const next = $('#setPolishFaces').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ polishFaces: next });
+    if (!(await saveSettings({ polishFaces: next }))) return;
     applySettings();
     toast(next
       ? 'Face repair on - up to two faces per still are re-painted from a crop'
@@ -955,7 +1004,7 @@ function bindUI() {
   });
   $('#setAutoScenes').addEventListener('click', async () => {
     const next = $('#setAutoScenes').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ autoScenes: next });
+    if (!(await saveSettings({ autoScenes: next }))) return;
     applySettings();
     toast(next
       ? 'Scenes on - stills are painted ahead while you read'
@@ -963,7 +1012,7 @@ function bindUI() {
   });
   $('#setAutoFilms').addEventListener('click', async () => {
     const next = $('#setAutoFilms').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ autoFilms: next });
+    if (!(await saveSettings({ autoFilms: next }))) return;
     // Turning it off stops new auto work; the running chapter keeps painting
     // and its own Cancel stays the way to stop it.
     if (!next) state.cinema.autoRun = null;
@@ -986,26 +1035,23 @@ function bindUI() {
       );
       if (!ok) return;
     }
-    await saveSettings({ remoteAccess: next });
+    if (!(await saveSettings({ remoteAccess: next }))) return;
     applySettings();
     loadNetwork();
     toast(next ? 'Remote access will be on after restarting Rhapsode' : 'Remote access will be off after restarting Rhapsode');
   });
   $('#setTranslate').addEventListener('click', async () => {
     const next = $('#setTranslate').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ translateToVoice: next });
+    if (!(await saveSettings({ translateToVoice: next }))) return;
     applySettings();
-    state.clips.clear();
-    state.pending.clear();
-    state.durations.clear();
-    state.wordTimes.clear();
+    resetClips();
     state.gen++;
     toast(next ? 'Voices will translate text into their language' : 'Voices will read the original text');
     if (state.doc) playUnit(state.index, { restart: true });
   });
   $('#setHighlightWords').addEventListener('click', async () => {
     const next = $('#setHighlightWords').getAttribute('aria-checked') !== 'true';
-    await saveSettings({ highlightWords: next });
+    if (!(await saveSettings({ highlightWords: next }))) return;
     applySettings();
     if (!next) clearWordHighlight();
     else if (state.playing) updateWordHighlight(audio.currentTime);
@@ -1113,7 +1159,7 @@ function bindUI() {
     pdfLayoutFrame = requestAnimationFrame(() => {
       pdfLayoutFrame = 0;
       if (state.doc && state.doc.viewer === 'pdf' && state.view === 'page') {
-        highlightPdfWord(state.wordIdx);
+        highlightPdfWord(pdfBoxIndex());
       }
     });
   });
@@ -1448,7 +1494,17 @@ async function openDoc(id, { autoplay = false, position = null } = {}) {
   if (state.doc && state.doc.id === id && state.units.length) {
     // A search hit can point into the book that is already open.
     if (position != null) {
-      state.index = Math.min(Math.max(0, position), state.units.length - 1);
+      const target = Math.min(Math.max(0, position), state.units.length - 1);
+      if (state.playing) {
+        // Jump the voice too. Moving only the highlight left the old sentence
+        // playing, its word times marked across the new sentence, and the
+        // sentence after it - not this one - played next.
+        playUnit(target, { restart: true });
+        savePosition(true);
+        return;
+      }
+      if (state.audioIndex !== target) stopAudio();
+      state.index = target;
       setCurrentUnit(state.index, { reveal: true });
       updatePlayerUI();
       savePosition(true);
@@ -1458,23 +1514,24 @@ async function openDoc(id, { autoplay = false, position = null } = {}) {
     return;
   }
   stopAudio();
+  const seq = ++state.openSeq;
   let doc;
   try {
     doc = await api(`/api/docs/${id}`);
   } catch (err) {
-    toast(err.message, 'error');
+    if (seq === state.openSeq) toast(err.message, 'error');
     return;
   }
+  // Two books clicked in quick succession: the one clicked last wins, even when
+  // the first is larger and answers later.
+  if (seq !== state.openSeq) return;
 
   state.gen++;
   state.doc = doc;
   state.units = doc.units.map((text) => ({ text, el: null, spans: [] }));
   state.docChars = doc.units.map((t) => t.length);
   state.totalChars = state.docChars.reduce((a, b) => a + b, 0) || 1;
-  state.durations.clear();
-  state.wordTimes.clear();
-  state.clips.clear();
-  state.pending.clear();
+  resetClips();
   state.chapter = null;
   state.translated = false;
   state.spoken = '';
@@ -1498,7 +1555,7 @@ async function openDoc(id, { autoplay = false, position = null } = {}) {
   state.pdfWords = null;
   state.pdfPage = -1;
   state.pdfUnitText = '';
-  state.pdfUnitStart = -1;
+  state.pdfUnitMap = null;
   state.pdfLastPos = 0;
   hidePdfWord();
   const chapterFrame = $('#chapterFrame');
@@ -1578,12 +1635,23 @@ function ensureSpans(unit) {
 
 /* ─────────────────────────── audio pipeline ─────────────────────────── */
 
+/* Forget every clip: the document, voice or translation setting changed. */
+function resetClips() {
+  state.clipEpoch++;
+  state.clips.clear();
+  state.pending.clear();
+  state.durations.clear();
+  state.wordTimes.clear();
+}
+
 async function getClip(i) {
   if (state.clips.has(i)) return state.clips.get(i);
   if (state.pending.has(i)) return state.pending.get(i);
 
   const voice = state.voice;
-  const promise = (async () => {
+  const epoch = state.clipEpoch;
+  let promise;
+  promise = (async () => {
     const data = await api('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1598,14 +1666,17 @@ async function getClip(i) {
       targetLang: data.targetLang || '',
       error: data.translateError || null,
     };
-    if (voice === state.voice) {
+    // Sentence i of the document that asked, not of whatever is open now: a
+    // prefetch still running when another book opened used to cache its audio
+    // and word times as that book's sentence i.
+    if (epoch === state.clipEpoch && voice === state.voice) {
       state.clips.set(i, clip);
       state.durations.set(i, clip.duration);
     }
-    state.pending.delete(i);
+    if (state.pending.get(i) === promise) state.pending.delete(i);
     return clip;
   })().catch((err) => {
-    state.pending.delete(i);
+    if (state.pending.get(i) === promise) state.pending.delete(i);
     // No voice yet is not a playback failure: offer the download where the reader is.
     if (/voice model/i.test(err.message || '')) prepareFirstRun(true);
     throw err;
@@ -2012,7 +2083,16 @@ function updateWordHighlight(t) {
   if (state.view === 'cinema') return;
 
   if (state.translated) {
-    if (changed) highlightTranslationWord(idx);
+    if (changed) {
+      highlightTranslationWord(idx);
+      // The page caption shows the translation (updatePageCaption builds it
+      // from state.spoken), so it takes the translated word's index; the word
+      // box on the page image is the original's, and highlightRenderedWord
+      // moves that one by its estimate.
+      if (state.view === 'page' && state.doc && state.doc.viewer && state.doc.viewer !== 'epub') {
+        highlightPageCaptionWord(idx);
+      }
+    }
     highlightRenderedWord(t);
     return;
   }
@@ -2138,7 +2218,6 @@ function highlightRenderedWord(t) {
     return;
   }
   if (state.view === 'page' && state.doc && state.doc.viewer) {
-    highlightPageCaptionWord(index);
     highlightPdfWord(index);
     return;
   }
@@ -2310,7 +2389,7 @@ function renderPage(n) {
     state.pdfPage = n;
     state.pdfWords = null;
     state.pdfUnitText = '';
-    state.pdfUnitStart = -1;
+    state.pdfUnitMap = null;
     state.pdfLastPos = 0;
     hidePdfWord();
   }
@@ -2346,7 +2425,7 @@ function renderPage(n) {
     image.classList.add('is-loading');
     image.onload = () => {
       image.classList.remove('is-loading');
-      highlightPdfWord(state.wordIdx);
+      highlightPdfWord(pdfBoxIndex());
     };
     image.onerror = () => {
       image.classList.remove('is-loading');
@@ -2423,7 +2502,7 @@ function updatePageCaption(i) {
     }
     if (state.doc.viewer !== 'epub') {
       highlightPageCaptionWord(state.wordIdx);
-      highlightPdfWord(state.wordIdx);
+      highlightPdfWord(pdfBoxIndex());
     }
   }
   updateCinemaCaption(i);
@@ -2458,14 +2537,16 @@ function hidePdfWord() {
 async function loadPdfWords(page) {
   if (!state.doc || state.doc.viewer !== 'pdf') return;
   if (state.pdfWords && state.pdfWords.page === page) return;
+  const docId = state.doc.id;
   try {
-    const data = await api(`/api/docs/${state.doc.id}/page/${page}/words`);
-    if (!state.doc || state.doc.viewer !== 'pdf' || state.page !== page) return;
+    const data = await api(`/api/docs/${docId}/page/${page}/words`);
+    // Same page number in another PDF is not the same page.
+    if (!state.doc || state.doc.id !== docId || state.doc.viewer !== 'pdf' || state.page !== page) return;
     state.pdfWords = data;
     state.pdfUnitText = '';
-    state.pdfUnitStart = -1;
+    state.pdfUnitMap = null;
     state.pdfLastPos = 0;
-    highlightPdfWord(state.wordIdx);
+    highlightPdfWord(pdfBoxIndex());
   } catch (_) {
     state.pdfWords = null;
     hidePdfWord();
@@ -2479,40 +2560,72 @@ function normalizeWordToken(text) {
     .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 }
 
-function pdfUnitStart(unitText, words) {
-  const tokens = (unitText.match(/\S+/g) || [])
-    .map(normalizeWordToken)
-    .filter(Boolean);
-  if (!tokens.length || !words.length) return -1;
-  const pageTokens = words.map((word) => normalizeWordToken(word.text));
+/* Where the sentence's words sit among the page's word boxes.
+
+   Returns one page-word index per whitespace token of the sentence (the same
+   tokens the server times), or null when the sentence is not on this page.
+   Tokens that are only punctuation - a dash, an opening quote, a bullet - have
+   no word box of their own on most pages, so the match is made on the words
+   that do, and each punctuation token borrows the box of the word it leads
+   into. Indexing the page by "start + token index" put every word after such a
+   token one box too far for the whole sentence. */
+function pdfUnitMap(unitText, words) {
+  const raw = unitText.match(/\S+/g) || [];
+  const tokens = [];
+  raw.forEach((text, rawIndex) => {
+    const norm = normalizeWordToken(text);
+    if (norm) tokens.push({ norm, rawIndex });
+  });
+  if (!tokens.length || !words.length) return null;
+  const page = [];
+  words.forEach((word, pageIndex) => {
+    const norm = normalizeWordToken(word.text);
+    if (norm) page.push({ norm, pageIndex });
+  });
+
   // Prefer the match closest to where reading left off, so repeated phrases
   // do not jump to the top of the page.
   const anchor = Math.max(0, state.pdfLastPos || 0);
+  let start = -1;
   for (const size of [4, 3, 2, 1]) {
     if (tokens.length < size) continue;
-    let best = -1;
     let bestDistance = Infinity;
-    for (let start = 0; start + size <= pageTokens.length; start++) {
+    for (let at = 0; at + size <= page.length; at++) {
       let match = true;
       for (let offset = 0; offset < size; offset++) {
-        if (pageTokens[start + offset] !== tokens[offset]) {
+        if (page[at + offset].norm !== tokens[offset].norm) {
           match = false;
           break;
         }
       }
       if (!match) continue;
-      const distance = Math.abs(start - anchor);
+      const distance = Math.abs(page[at].pageIndex - anchor);
       if (distance < bestDistance) {
-        best = start;
+        start = at;
         bestDistance = distance;
       }
     }
-    if (best >= 0) {
-      state.pdfLastPos = best + tokens.length;
-      return best;
-    }
+    if (start >= 0) break;
   }
-  return -1;
+  if (start < 0) return null;
+
+  const map = new Array(raw.length).fill(-1);
+  tokens.forEach((token, k) => {
+    const entry = page[Math.min(start + k, page.length - 1)];
+    map[token.rawIndex] = entry.pageIndex;
+  });
+  // Punctuation-only tokens: the next word's box, or the previous one at the end.
+  for (let k = map.length - 2; k >= 0; k--) if (map[k] < 0) map[k] = map[k + 1];
+  for (let k = 1; k < map.length; k++) if (map[k] < 0) map[k] = map[k - 1];
+  state.pdfLastPos = map[map.length - 1] + 1;
+  return map;
+}
+
+/* The word of the ORIGINAL sentence being spoken: what the PDF word boxes
+   index. With translation on, the timings are the translation's, so the box
+   follows the estimate made over the original words instead. */
+function pdfBoxIndex() {
+  return state.translated ? state.pseudoIdx : state.wordIdx;
 }
 
 function highlightPdfWord(index) {
@@ -2534,15 +2647,14 @@ function highlightPdfWord(index) {
   const unitText = (state.units[state.index] && state.units[state.index].text) || '';
   if (state.pdfUnitText !== unitText) {
     state.pdfUnitText = unitText;
-    state.pdfUnitStart = pdfUnitStart(unitText, state.pdfWords.words);
+    state.pdfUnitMap = pdfUnitMap(unitText, state.pdfWords.words);
   }
-  if (state.pdfUnitStart < 0) {
+  const map = state.pdfUnitMap;
+  if (!map || !map.length) {
     box.hidden = true;
     return;
   }
-  const tokenCount = (unitText.match(/\S+/g) || []).length;
-  const offset = Math.min(index, Math.max(0, tokenCount - 1));
-  const word = state.pdfWords.words[state.pdfUnitStart + offset];
+  const word = state.pdfWords.words[map[Math.min(index, map.length - 1)]];
   if (!word) {
     box.hidden = true;
     return;
@@ -2770,18 +2882,22 @@ function prefetchCinema(chapter, scenes, index) {
     const scene = scenes[index + offset];
     if (!scene) break;
     const key = `${chapter}:${scene.index}`;
-    if (state.cinema.cache.has(key) || state.cinema.pending.has(key)) continue;
+    // The Cinema state of the book that asked: opening another book replaces
+    // state.cinema, and a late answer must land in the old one, not the new.
+    const cinema = state.cinema;
+    if (cinema.cache.has(key) || cinema.pending.has(key)) continue;
     const promise = api('/api/film/scene', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ doc: state.doc.id, chapter, index: scene.index }),
     })
       .then((data) => {
-        state.cinema.cache.set(key, data.url);
+        // Not painted yet: leave it uncached so it is asked for again.
+        if (data && data.ready && data.url) cinema.cache.set(key, data.url);
       })
       .catch(() => {})
-      .finally(() => state.cinema.pending.delete(key));
-    state.cinema.pending.set(key, promise);
+      .finally(() => cinema.pending.delete(key));
+    cinema.pending.set(key, promise);
   }
 }
 
@@ -3693,10 +3809,7 @@ function setVoice(voice) {
   if (!voice || voice === state.voice) return;
   const wasPlaying = state.playing;
   state.voice = voice;
-  state.clips.clear();
-  state.pending.clear();
-  state.durations.clear();
-  state.wordTimes.clear();
+  resetClips();
   state.gen++;
   audio.pause();
   audio.removeAttribute('src');
@@ -4324,10 +4437,19 @@ async function exportDoc() {
     const el = toast(`Exporting 0 of ${job.total} sentences…`, 'info', 0);
     const label = el.querySelector('.toast-text');
     let failures = 0;
+    // One poll at a time: a status call slower than the interval let two callbacks
+    // both see "done" and save the file twice, the second failing after the first
+    // had already taken it.
+    let polling = false;
+    let finished = false;
     const timer = setInterval(async () => {
+      if (polling || finished) return;
+      polling = true;
       try {
         const status = await api(`/api/export/${job.id}`);
+        if (finished) return;
         failures = 0;
+        if (status.state !== 'running' && status.state !== 'queued') finished = true;
         if (status.state === 'running' || status.state === 'queued') {
           label.textContent = `Exporting ${status.done} of ${status.total} sentences…`;
         } else if (status.state === 'done') {
@@ -4348,10 +4470,13 @@ async function exportDoc() {
         // back. Either way the permanent "Exporting…" toast has to go.
         failures += 1;
         if (failures >= 3) {
+          finished = true;
           clearInterval(timer);
           el.remove();
           toast(`Export stopped answering: ${err.message}`, 'error');
         }
+      } finally {
+        polling = false;
       }
     }, 900);
   } catch (err) {
