@@ -28,7 +28,7 @@ beautifulsoup4>=4.12
 pillow>=13.0.0
 # Detectors for the stills polish pass: YuNet faces and RTMDet people.
 # Headless: no GUI stack, and the contrib build is what carries FaceDetectorYN.
-opencv-contrib-python-headless>=4.10
+opencv-contrib-python-headless>=5.1.0.95
 # HEIC/HEIF decoding where macOS `sips` is not available
 pillow-heif>=1.9.0; sys_platform != "darwin"
 
