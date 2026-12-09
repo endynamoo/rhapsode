@@ -320,7 +320,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 - **An EPUB that expands to gigabytes is refused instead of filling memory.** Upload size limited the compressed file only; a small book could unpack one part to tens of gigabytes. Each part is now checked against 64 MB, and the whole book against 768 MB unpacked, with a message saying which.
 - **A saved translation server must be on this machine.** Connecting one already required a local address, but the setting could be written directly, after which every sentence was sent wherever it pointed. A saved address that is not local is now ignored.
 - **The translation engine's archive is unpacked safely.** On macOS and Linux the llama.cpp download was extracted with no filter, so a tampered archive could write outside its folder.
-- A style block in an EPUB chapter could be closed early with `</STYLE>` in capitals. Harmless under the chapter's policy, now closed off as well.
+- **The engine sidecar refuses requests from other websites.** `python -m murmur.engine_api` listens on this machine only, but a web page open in the browser could still send it requests to repaint or delete film files. It now checks where a request came from, as the main app does.
 
 ### 0.3.6-beta - 2026-11-26
 
@@ -328,7 +328,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 185 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 186 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
 

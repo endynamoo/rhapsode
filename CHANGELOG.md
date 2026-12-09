@@ -27,6 +27,10 @@ phrased for a user, not for a diff reader.
 - **The translation engine's archive is unpacked safely.** On macOS and Linux the
   llama.cpp download was extracted with no filter, so a tampered archive could write
   outside its folder.
+- **The engine sidecar refuses requests from other websites.** `python -m murmur.engine_api`
+  listens on this machine only, but a web page open in the browser could still send it
+  requests to repaint or delete film files. It now checks where a request came from, as
+  the main app does.
 - A style block in an EPUB chapter could be closed early with `</STYLE>` in capitals.
   Harmless under the chapter's policy, now closed off as well.
 
