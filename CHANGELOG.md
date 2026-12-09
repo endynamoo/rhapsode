@@ -12,6 +12,13 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **The word mark follows the voice through numbers, dates and prices.** Kokoro reports when
+  each sound is spoken, but a word like "1984," or "$3.50" is spoken as several words, and any
+  sentence holding one fell back to guessing every word's time from its length - so the mark
+  drifted ahead of or behind the voice for the whole sentence. Each word is now matched to the
+  sounds it actually produced, so "In 1984, Dr. Smith paid $3.50" is marked word for word, and
+  a dash that is not spoken is never the marked word. Clips cached before this are made again
+  the next time they are read.
 - **A missing voice model is reported before the TTS package is imported.** The engine imported
   `kokoro_onnx` first, so on a machine without the runtime stack the reader saw a
   `ModuleNotFoundError` instead of the actionable "Download it again" advice. CI runs the suite
