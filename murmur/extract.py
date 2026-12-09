@@ -219,6 +219,32 @@ def _pdf(path: Path) -> tuple[str, dict, list[str], list[list]]:
     return body, meta, pages, bookmarks
 
 
+# One EPUB member is read whole into memory. The upload cap limits the compressed size
+# only; a deflate member that small can expand to tens of gigabytes, so the size the
+# archive declares is checked first, and the read stops at the cap whatever it declares.
+EPUB_MEMBER_LIMIT = 64 * 1024 * 1024
+EPUB_TOTAL_LIMIT = 768 * 1024 * 1024
+
+
+class MemberTooLarge(ExtractError):
+    """An archive member that would expand past what is safe to hold in memory."""
+
+
+def read_member(archive, name: str, limit: int | None = None) -> bytes:
+    limit = EPUB_MEMBER_LIMIT if limit is None else limit
+    info = archive.getinfo(name)
+    if info.file_size > limit:
+        raise MemberTooLarge(
+            f"That EPUB holds a part that expands to {info.file_size // (1024 * 1024)} MB "
+            f"({name}); Rhapsode reads parts up to {limit // (1024 * 1024)} MB."
+        )
+    with archive.open(info) as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise MemberTooLarge(f"That EPUB holds a part larger than it declares ({name}).")
+    return data
+
+
 def _epub(path: Path) -> tuple[str, str, dict]:
     """Read an EPUB directly from its zip container (no AGPL library)."""
     import posixpath
@@ -233,12 +259,18 @@ def _epub(path: Path) -> tuple[str, str, dict]:
 
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
-        container = BeautifulSoup(archive.read("META-INF/container.xml"), "xml")
+        declared = sum(info.file_size for info in archive.infolist())
+        if declared > EPUB_TOTAL_LIMIT:
+            raise MemberTooLarge(
+                f"That EPUB expands to {declared // (1024 * 1024)} MB; Rhapsode opens "
+                f"books up to {EPUB_TOTAL_LIMIT // (1024 * 1024)} MB unpacked."
+            )
+        container = BeautifulSoup(read_member(archive, "META-INF/container.xml"), "xml")
         rootfile = container.find("rootfile")
         if rootfile is None:
             raise ExtractError("That EPUB has no package document.")
         opf_path = rootfile.get("full-path")
-        opf = BeautifulSoup(archive.read(opf_path), "xml")
+        opf = BeautifulSoup(read_member(archive, opf_path), "xml")
 
         title_tag = opf.find("dc:title")
         title = title_tag.get_text(strip=True) if title_tag else ""
@@ -270,7 +302,7 @@ def _epub(path: Path) -> tuple[str, str, dict]:
         if nav_item is not None:
             nav_path = resolve(opf_path, nav_item.get("href") or "")
             if nav_path in names:
-                nav = BeautifulSoup(archive.read(nav_path), "xml")
+                nav = BeautifulSoup(read_member(archive, nav_path), "xml")
                 navroot = nav.find("nav", attrs={"epub:type": "toc"}) or nav.find("nav")
                 if navroot:
                     for link in navroot.find_all("a"):
@@ -280,7 +312,7 @@ def _epub(path: Path) -> tuple[str, str, dict]:
         elif ncx_item is not None:
             ncx_path = resolve(opf_path, ncx_item.get("href") or "")
             if ncx_path in names:
-                ncx = BeautifulSoup(archive.read(ncx_path), "xml")
+                ncx = BeautifulSoup(read_member(archive, ncx_path), "xml")
                 for point in ncx.find_all("navPoint"):
                     label = point.find("navLabel")
                     content = point.find("content")
@@ -306,7 +338,7 @@ def _epub(path: Path) -> tuple[str, str, dict]:
             if href not in names or href in {nav_path, ncx_path}:
                 continue
 
-            soup = BeautifulSoup(archive.read(href), "html.parser")
+            soup = BeautifulSoup(read_member(archive, href), "html.parser")
             for tag in soup(["script", "style", "nav"]):
                 tag.decompose()
 

@@ -248,7 +248,9 @@ def _fetch_runtime(name: str) -> None:
             bundle.extractall(runtime_dir())
     else:
         with tarfile.open(archive) as bundle:
-            bundle.extractall(runtime_dir())
+            # "data" refuses absolute paths, "..", links out of the folder and device
+            # files: the archive is fetched over the network and its entries are not ours.
+            bundle.extractall(runtime_dir(), filter="data")
     archive.unlink(missing_ok=True)
     binary = binary_path()
     if binary is None:

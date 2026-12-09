@@ -422,6 +422,12 @@ def _coerce_setting(default: Any, value: Any) -> Any:
         return type(default)(value)
     if isinstance(default, str):
         return value if isinstance(value, str) else None
+    if isinstance(default, list):
+        # A list of short strings (language codes). Anything else in it is dropped,
+        # and the list is capped so a setting cannot grow without bound.
+        if not isinstance(value, list):
+            return None
+        return [v for v in value if isinstance(v, str) and 0 < len(v) <= 16][:64]
     return None
 
 

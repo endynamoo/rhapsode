@@ -405,6 +405,19 @@ def _color(value: str, fallback: str) -> str:
     return value if re.fullmatch(r"#[0-9a-fA-F]{6}", value or "") else fallback
 
 
+# Types a browser renders as a document that can run script. SVG stays an image type
+# (books use it for covers and figures); the CSP sandbox below covers it when opened
+# on its own.
+_ACTIVE_MEDIA = {
+    "text/html", "application/xhtml+xml", "application/xml", "text/xml",
+    "text/javascript", "application/javascript", "application/x-javascript",
+}
+_ASSET_CSP = (
+    "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    "font-src 'self' data:; sandbox"
+)
+
+
 @router.get("/api/docs/{doc_id}/epub/{asset:path}")
 def epub_asset(doc_id: str, asset: str):
     """Serve images, CSS and fonts from inside the EPUB archive."""
@@ -418,14 +431,27 @@ def epub_asset(doc_id: str, asset: str):
         raise HTTPException(status_code=404, detail="The original file is missing")
     try:
         with zipfile.ZipFile(source) as archive:
-            data = archive.read(asset)
+            data = extract.read_member(archive, asset)
+    except extract.MemberTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except (KeyError, zipfile.BadZipFile, OSError) as exc:
         raise HTTPException(status_code=404, detail="Asset not found") from exc
     media = mimetypes.guess_type(asset)[0] or "application/octet-stream"
+    if media.split(";")[0].strip().lower() in _ACTIVE_MEDIA:
+        # Markup inside the book is only ever shown through /chapter, which strips it
+        # and wraps it in a CSP. Served raw, on this origin, an .xhtml with a script
+        # opened in its own tab could read the library and the settings.
+        media = "text/plain; charset=utf-8"
     return Response(
         content=data,
         media_type=media,
-        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            # Images, CSS and fonts ignore this; anything rendered as a document gets
+            # no script, no network and an opaque origin.
+            "Content-Security-Policy": _ASSET_CSP,
+        },
     )
 
 
@@ -458,7 +484,9 @@ def doc_chapter(
     href = files[chapter]
     try:
         with zipfile.ZipFile(source) as archive:
-            raw = archive.read(href)
+            raw = extract.read_member(archive, href)
+    except extract.MemberTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except (KeyError, zipfile.BadZipFile, OSError) as exc:
         raise HTTPException(status_code=404, detail="Chapter not found") from exc
 
@@ -482,7 +510,8 @@ def doc_chapter(
     def safe_css(text: str) -> str:
         text = re.sub(r"@import[^;]*;?", "", text, flags=re.I)
         text = re.sub(r"url\(\s*['\"]?https?://[^)]*\)", "none", text, flags=re.I)
-        return text.replace("</style", "<\\/style")
+        # Case-insensitive: the browser ends a style block at </STYLE too.
+        return re.sub(r"</(style)", r"<\\/\1", text, flags=re.I)
 
     head_bits: list[str] = []
     for tag in soup.find_all("style"):

@@ -10,6 +10,26 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+### Security
+
+- **Markup inside an EPUB is never served as a live page.** The route that hands a chapter
+  its images and stylesheets also served the book's own `.xhtml` files as they were, on the
+  app's address, so a script in a book opened in its own tab could read the library and the
+  settings. Book markup now comes back as plain text, and every file from inside a book
+  carries a policy that forbids script and network access.
+- **An EPUB that expands to gigabytes is refused instead of filling memory.** Upload size
+  limited the compressed file only; a small book could unpack one part to tens of gigabytes.
+  Each part is now checked against 64 MB, and the whole book against 768 MB unpacked, with
+  a message saying which.
+- **A saved translation server must be on this machine.** Connecting one already required a
+  local address, but the setting could be written directly, after which every sentence was
+  sent wherever it pointed. A saved address that is not local is now ignored.
+- **The translation engine's archive is unpacked safely.** On macOS and Linux the
+  llama.cpp download was extracted with no filter, so a tampered archive could write
+  outside its folder.
+- A style block in an EPUB chapter could be closed early with `</STYLE>` in capitals.
+  Harmless under the chapter's policy, now closed off as well.
+
 ### Fixed
 
 - **The word mark follows the voice through numbers, dates and prices.** Kokoro reports when
@@ -27,6 +47,8 @@ phrased for a user, not for a diff reader.
   handler silently rejected anything under ten characters, so `a b c` looked ready and then did
   nothing when clicked (issue #148). Both use one rule now, and the hint reads
   "2 of 3 words - a sentence or two is enough".
+- **Languages chosen for your own translation server are remembered.** The setting is a
+  list, and the settings store dropped every list, so the choice never saved.
 
 ## [0.3.6-beta] - 2026-11-26
 
