@@ -1,7 +1,7 @@
 # What the test suite imports — not the app's runtime stack.
 # Deliberately excludes the TTS weights, misaki/pyopenjtalk and the film stack,
 # so CI installs in seconds and the suite stays a unit/integration check.
-fastapi>=0.115
+fastapi>=0.168.0
 uvicorn>=0.55.0
 python-multipart>=0.0.34
 httpx>=0.29.0
