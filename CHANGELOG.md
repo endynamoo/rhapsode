@@ -51,6 +51,17 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Books in Russian, Greek, Korean, Arabic, Hebrew and Hindi can be imported.** Only
+  Latin letters, digits and Japanese or Chinese characters counted as readable, so these
+  books were refused as "Nothing readable was found". The Devanagari danda and the Arabic
+  question mark and full stop now end a sentence.
+- **Text in angle brackets and leading numbers are kept in PDFs, EPUBs and text files.**
+  Markdown clean-up ran on every format, so "<b and c>" vanished and "1." was dropped;
+  it now runs only on markdown and pasted text.
+- **An RTF file with emoji or other characters beyond the basic plane imports** instead
+  of failing to save.
+- **Translated dialogue keeps its quotation marks.** Quotes were stripped from both ends
+  of every translation; now only a pair wrapping the whole answer is removed.
 - **The translation engine downloads on 64-bit ARM Linux.** It pointed at an archive
   name llama.cpp does not publish; it now fetches the Ubuntu ARM build.
 - **A face-detector download no longer blocks other detection,** and a stalled one
