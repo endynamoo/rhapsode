@@ -51,6 +51,14 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Connecting Ollama (or any server with named models) in Settings now translates.** Only
+  the address was saved, so requests went out with a placeholder model name the server
+  refused. The model it offered is saved with the address; for a server connected before
+  this, the app asks it once.
+- **Translation no longer fails at random while the app looks for a server.** Finding a
+  server briefly cleared the address other sentences were being sent to.
+- **A translation made by the fallback engine is cached as the fallback's,** so fixing or
+  replacing the first engine is not undone by its old cached sentences.
 - **Books in Russian, Greek, Korean, Arabic, Hebrew and Hindi can be imported.** Only
   Latin letters, digits and Japanese or Chinese characters counted as readable, so these
   books were refused as "Nothing readable was found". The Devanagari danda and the Arabic
