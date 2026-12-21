@@ -224,26 +224,60 @@ def doc_file(doc_id: str) -> Path | None:
     return config.FILES_DIR / row["file"]
 
 
+#: `PRAGMA user_version` after init. Each step in `_MIGRATIONS` brings a library
+#: from version N-1 to N; a library is never downgraded.
+SCHEMA_VERSION = 1
+
+
+def _migrate_1(conn: sqlite3.Connection) -> None:
+    """Columns added before versions were recorded (page rendering, contents, files)."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(docs)")}
+    for name, ddl in (
+        ("unit_pages", "TEXT NOT NULL DEFAULT '[]'"),
+        ("toc", "TEXT NOT NULL DEFAULT '[]'"),
+        ("chapter_files", "TEXT NOT NULL DEFAULT '[]'"),
+        ("file", "TEXT NOT NULL DEFAULT ''"),
+        ("page_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("content_updated", "REAL NOT NULL DEFAULT 0"),
+    ):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE docs ADD COLUMN {name} {ddl}")
+
+
+_MIGRATIONS = {1: _migrate_1}
+
+
 def init() -> None:
     config.ensure_dirs()
     with _db() as conn:
         conn.executescript(SCHEMA)
-        # Migrate libraries created before page rendering existed.
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(docs)")}
-        for name, ddl in (
-            ("unit_pages", "TEXT NOT NULL DEFAULT '[]'"),
-            ("toc", "TEXT NOT NULL DEFAULT '[]'"),
-            ("chapter_files", "TEXT NOT NULL DEFAULT '[]'"),
-            ("file", "TEXT NOT NULL DEFAULT ''"),
-            ("page_count", "INTEGER NOT NULL DEFAULT 0"),
-            ("content_updated", "REAL NOT NULL DEFAULT 0"),
-        ):
-            if name not in columns:
-                conn.execute(f"ALTER TABLE docs ADD COLUMN {name} {ddl}")
-        # `updated` moves on every position save; `content_updated` only moves
-        # when the text does, so search can tell "you turned a page" from "this
-        # book changed" without reading the body.
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        for step in range(version + 1, SCHEMA_VERSION + 1):
+            _MIGRATIONS[step](conn)
+            conn.execute(f"PRAGMA user_version = {int(step)}")
+        # A repair, not a migration, so it runs every start (it is idempotent and
+        # cheap): `updated` moves on every position save; `content_updated` only moves
+        # when the text does, so search can tell "you turned a page" from "this book
+        # changed" without reading the body.
         conn.execute("UPDATE docs SET content_updated = created WHERE content_updated = 0")
+
+
+@contextmanager
+def reader() -> Iterator[sqlite3.Connection]:
+    """A separate, read-only connection: what agent tools use.
+
+    `query_only` makes SQLite refuse every write on it, so a tool cannot change the
+    library whatever it is asked to do, and it does not wait on the shared
+    connection's lock while translation lookups run.
+    """
+    config.HOME.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(config.DB_PATH, timeout=15, check_same_thread=False)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only = 1")
+        yield conn
+    finally:
+        conn.close()
 
 
 def _row_to_doc(row: sqlite3.Row, include_units: bool = True) -> dict:

@@ -51,6 +51,11 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Deleting the search index while Rhapsode runs no longer breaks search until restart.**
+  The new, empty index never got its tables, and the error was hidden as "no results".
+  Real index errors are now reported instead of looking like an empty search.
+- **Search rebuilds its index once after this update.** The index format changed so a
+  passage can be cited reliably; reading history is kept.
 - **Connecting Ollama (or any server with named models) in Settings now translates.** Only
   the address was saved, so requests went out with a placeholder model name the server
   refused. The model it offered is saved with the address; for a server connected before

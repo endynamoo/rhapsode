@@ -50,7 +50,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import config, semantic, store
+from . import anchors, config, semantic, store
 
 # Ranking knobs (documented in the module docstring and docs/SEARCH.md).
 RRF_K = 60
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS books (
     indexed_at  REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS chunks (
-    id      INTEGER PRIMARY KEY,
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
     doc_id  TEXT NOT NULL,
     unit    INTEGER NOT NULL,
     ord     INTEGER NOT NULL DEFAULT 0,
@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
+#: Bumped when the index layout changes. An index written under another version is
+#: dropped and rebuilt (search.db is derived data); reading progress is kept.
+#: 2: chunk ids are AUTOINCREMENT, so an id is never reused for another book.
+SCHEMA_VERSION = 2
+_DERIVED_TABLES = ("chunks_fts", "vectors", "chunks", "books")
+
 _db_lock = threading.RLock()
 _ready: set[str] = set()
 _work_lock = threading.RLock()
@@ -142,6 +148,19 @@ def db_path() -> Path:
     return Path(config.HOME) / "search.db"
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Create the schema, or rebuild an index written under another version."""
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    row = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+    if row is None or row[0] != str(SCHEMA_VERSION):
+        for table in _DERIVED_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
+    conn.executescript(SCHEMA)
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', ?)",
+                 (str(SCHEMA_VERSION),))
+    conn.commit()
+
+
 @contextmanager
 def _db():
     """One short-lived connection, committed on success and always closed.
@@ -155,6 +174,11 @@ def _db():
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     key = str(path.resolve())
+    if key in _ready and not path.exists():
+        # Deleted while the app runs (AGENTS.md calls it safe to delete): without this
+        # the new, empty file never got its tables and every search failed quietly.
+        with _db_lock:
+            _ready.discard(key)
     conn = sqlite3.connect(path, timeout=15, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
@@ -167,7 +191,7 @@ def _db():
                     # while another connection is mid-write can fail with
                     # "database is locked" even with a busy timeout.
                     conn.execute("PRAGMA journal_mode=WAL")
-                    conn.executescript(SCHEMA)
+                    _migrate(conn)
                     _ready.add(key)
         yield conn
         conn.commit()
@@ -201,7 +225,8 @@ def _signature(doc: dict) -> str:
 
 
 def _fingerprint(body: str) -> str:
-    return hashlib.sha256((body or "").encode("utf-8")).hexdigest()[:32]
+    # One definition, shared with the citation reader (anchors).
+    return anchors.fingerprint(body)
 
 
 def _terms(query: str) -> list[str]:
@@ -856,9 +881,13 @@ def _lexical_rows(
     params.append(limit)
     try:
         return [row[0] for row in conn.execute(" ".join(sql), params)]
-    except sqlite3.OperationalError:
-        # A query that the FTS tokenizer reduces to nothing.
-        return []
+    except sqlite3.OperationalError as exc:
+        # Terms are quoted words, so a syntax error should not happen; if one does, it
+        # means "no match". Anything else (a missing table, a locked or corrupt file)
+        # is a real failure and must not look like an empty result.
+        if "fts5: syntax error" in str(exc):
+            return []
+        raise
 
 
 def _meta_rows(conn: sqlite3.Connection, ids: list[int]) -> dict[int, sqlite3.Row]:
@@ -868,8 +897,8 @@ def _meta_rows(conn: sqlite3.Connection, ids: list[int]) -> dict[int, sqlite3.Ro
         block = ids[start : start + 400]
         placeholders = ",".join("?" for _ in block)
         for row in conn.execute(
-            "SELECT c.id, c.doc_id, c.unit, c.ord, c.page, c.chapter, c.text,"
-            " bk.title, bk.units AS unit_count, bk.chapters AS chapters,"
+            "SELECT c.id, c.doc_id, c.unit, c.ord, c.page, c.chapter, c.start, c.stop, c.text,"
+            " bk.title, bk.units AS unit_count, bk.chapters AS chapters, bk.fingerprint,"
             " COALESCE(p.last_read, 0) AS last_read"
             " FROM chunks c JOIN books bk ON bk.doc_id = c.doc_id"
             " LEFT JOIN progress p ON p.doc_id = c.doc_id"
@@ -1133,6 +1162,18 @@ def search(
                 "lexicalRank": entry["lexical"],
                 "semanticRank": entry["semantic"],
                 "snippet": snippet(row["text"], terms),
+                # Character offsets of this chunk inside its unit.
+                "start": row["start"],
+                "stop": row["stop"],
+                # What a citation records. Chunk ids are renumbered by a reindex; the
+                # (book, unit, ord) position is not, and the fingerprint says whether
+                # the text it pointed at has since changed.
+                "cite": {
+                    "docId": row["doc_id"],
+                    "unit": row["unit"],
+                    "ord": row["ord"],
+                    "fingerprint": row["fingerprint"],
+                },
                 "location": {
                     "unit": row["unit"],
                     "unitCount": row["unit_count"],

@@ -86,7 +86,9 @@ def available() -> bool:
     This is a file check, not a load: a corrupt file shows up as an error from
     :func:`embed`, which the search layer downgrades to lexical-only.
     """
-    return enabled() and files_present()
+    # A model that already failed to load is not offered again on every query and
+    # every index batch; a new download clears the error.
+    return enabled() and files_present() and not _load_error
 
 
 def status() -> dict:
