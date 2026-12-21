@@ -14,3 +14,5 @@ pillow>=13.0.0
 numpy>=2.0
 # tests/test_synth_temp.py writes through the real temp name, so the writer must be present.
 soundfile>=0.12
+# The Librarian (optional at runtime) is tested on every PR.
+-r requirements-agents.txt
