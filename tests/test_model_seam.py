@@ -126,6 +126,16 @@ class TransportTests(unittest.TestCase):
             client_cls.return_value.__enter__.return_value.get.side_effect = OSError("refused")
             self.assertIsNone(openai_compat.list_models("http://127.0.0.1:1/v1"))
 
+    def test_a_scan_uses_one_client_for_every_port(self) -> None:
+        # One client per port (sequential) made the setup probe take seconds on Windows,
+        # long enough for the translation card to open after the page had loaded.
+        bases = [f"http://127.0.0.1:{port}/v1" for port in (8091, 8080, 8000, 1234, 11434)]
+        with mock.patch("httpx.Client") as client_cls:
+            client_cls.return_value.__enter__.return_value.get.side_effect = OSError("refused")
+            answers = openai_compat.scan(bases)
+        self.assertEqual(1, client_cls.call_count)
+        self.assertEqual({base: None for base in bases}, answers)
+
     def test_base_and_chat_urls_agree(self) -> None:
         for url in ("http://127.0.0.1:8091", "http://127.0.0.1:8091/v1/",
                     "http://127.0.0.1:8091/v1/chat/completions"):

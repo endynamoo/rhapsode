@@ -111,9 +111,10 @@ def reset_discovery() -> None:
 def probe_ports(timeout: float = 0.6) -> list[dict]:
     """Every usual local port, and what answered. No cache: this is an explicit question."""
     found: list[dict] = []
-    for port in LOCAL_PORTS:
-        base = f"http://127.0.0.1:{port}/v1"
-        models = openai_compat.list_models(base, timeout=timeout)
+    bases = {port: f"http://127.0.0.1:{port}/v1" for port in LOCAL_PORTS}
+    answers = openai_compat.scan(list(bases.values()), timeout=timeout)
+    for port, base in bases.items():
+        models = answers.get(base)
         if models is None:
             continue
         found.append({"url": base, "model": models[0] if models else "", "port": port,
@@ -173,9 +174,10 @@ def _discover() -> tuple[str, str] | None:
         return _discovery[1]
 
     found: tuple[str, str] | None = None
-    for port in LOCAL_PORTS:
-        base = f"http://127.0.0.1:{port}/v1"
-        models = openai_compat.list_models(base, timeout=0.3)
+    bases = [f"http://127.0.0.1:{port}/v1" for port in LOCAL_PORTS]
+    answers = openai_compat.scan(bases, timeout=0.3)
+    for base in bases:  # the usual port order still decides between two servers
+        models = answers.get(base)
         if models is None:
             continue
         found = (f"{base}/chat/completions", models[0] if models else "local-model")
@@ -579,10 +581,11 @@ class TranslatorChain:
         local = localmt.status()
         saved = _saved_url()
         target = self.http.url if backend == self.http.name else saved
-        servers = probe_ports() if probe else [
-            {"url": item, "model": model}
-            for item, model in ([_discover()] if _discover() else [])
-        ]
+        if probe:
+            servers = probe_ports()
+        else:
+            discovered = _discover()  # once: it was called twice per status
+            servers = [{"url": discovered[0], "model": discovered[1]}] if discovered else []
         # A saved endpoint is a promise; check it now rather than at the first foreign
         # sentence, because that is the whole point of asking before it is needed.
         if backend == self.http.name and target:
