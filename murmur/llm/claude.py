@@ -133,6 +133,8 @@ def check_key(key: str) -> str:
         return "Anthropic could not be reached; check the internet connection and try again."
     except anthropic.APIStatusError as exc:
         return f"Anthropic answered {exc.status_code} while checking the key."
+    except Exception as exc:  # noqa: BLE001 - never a traceback (or a key) in the log
+        return f"The key could not be checked ({exc.__class__.__name__})."
     return ""
 
 
@@ -189,17 +191,23 @@ class ClaudeProvider:
             request["tools"] = _claude_tools(tools)
         try:
             response = self.client().beta.messages.create(**request)
-        except anthropic.AuthenticationError as exc:
-            raise TransportError("Claude has no valid credentials here. Run `ant auth login`, "
-                                 "or set ANTHROPIC_API_KEY.", status=401) from exc
+        except anthropic.AuthenticationError:
+            if self._api_key:
+                raise TransportError("Anthropic rejected the saved key. Replace it in "
+                                     "Settings > Librarian model.", status=401) from None
+            raise TransportError("Claude has no valid credentials here (developer mode: "
+                                 "`ant auth login`).", status=401) from None
         except anthropic.RateLimitError as exc:
             raise TransportError("Claude is rate limited right now; try again shortly.",
                                  status=429) from exc
         except anthropic.APIStatusError as exc:
             raise TransportError(f"Claude said {exc.status_code}: {exc.message}",
                                  status=exc.status_code) from exc
-        except anthropic.APIConnectionError as exc:
-            raise TransportError(f"Claude could not be reached: {exc}") from exc
+        except anthropic.APIConnectionError:
+            raise TransportError("Claude could not be reached; check the internet "
+                                 "connection.") from None
+        except Exception as exc:  # noqa: BLE001 - e.g. a response the SDK could not parse
+            raise TransportError(f"Claude's answer could not be read ({exc.__class__.__name__}).") from None
 
         usage = response.usage
         counts = {

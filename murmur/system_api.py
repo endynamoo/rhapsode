@@ -142,7 +142,9 @@ LOCAL_ONLY_SETTINGS = frozenset({"remoteAccess", "translateUrl", "translateModel
                                  "translateVariant",
                                  # Sending book passages to a cloud provider is this
                                  # computer's owner's decision, not a remote device's.
-                                 "librarianProvider", "librarianCloudConsent"})
+                                 "librarianProvider", "librarianCloudConsent",
+                                 # Turning the Librarian on can spend the owner's cloud credit.
+                                 "librarianEnabled"})
 
 
 @router.put("/api/settings")

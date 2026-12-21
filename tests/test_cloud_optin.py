@@ -189,7 +189,68 @@ class RemoteDeviceTests(Base):
         self.assertEqual({}, self.ring.items)
 
 
+class ReviewFindingsTests(Base):
+    """The security review's findings, each pinned (docs/LIBRARIAN.md decision 5)."""
+
+    def test_no_malformed_request_echoes_the_key(self) -> None:
+        client = self.client()
+        for body in ({"provider": "claude", "key": KEY + "Q" * 400}, {"key": KEY},
+                     {"provider": "claude", "key": [KEY]}):
+            with self.subTest(body=str(body)[:40]):
+                response = client.post("/api/librarian/key", json=body)
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertNotIn(KEY, response.text)
+        response = client.post("/api/librarian/key", content=f"not json {KEY}",
+                               headers={"Content-Type": "application/json"})
+        self.assertNotIn(KEY, response.text)
+
+    def test_no_validation_error_anywhere_echoes_input(self) -> None:
+        response = self.client().post("/api/librarian/ask", json={"question": KEY * 30})
+        self.assertNotIn(KEY, response.text)
+
+    def test_cloud_set_up_but_a_remote_question_uses_the_local_model(self) -> None:
+        from murmur import librarian_api
+
+        self.save_key()
+        self.client().post("/api/librarian/consent", json={"provider": "claude"})
+        store.set_settings({"librarianProvider": "claude"})
+        self.assertEqual("claude", librarian_api._provider(True).name)
+        self.assertEqual("local", librarian_api._provider(False).name)
+
+    def test_developer_mode_is_reported_not_hidden(self) -> None:
+        with mock.patch.dict("os.environ", {"MURMUR_DEV_CLAUDE": "1"}):
+            status = self.client().get("/api/librarian").json()
+        self.assertEqual("local", status["provider"])
+        self.assertEqual("claude", status["answering"])
+        self.assertTrue(status["developerMode"])
+
+    def test_a_rejected_saved_key_points_to_settings(self) -> None:
+        import anthropic
+
+        provider = claude.ClaudeProvider(api_key=KEY, client=mock.Mock())
+        provider.client().beta.messages.create.side_effect = anthropic.AuthenticationError(
+            message="bad", response=mock.Mock(status_code=401, headers={}), body=None)
+        with self.assertRaises(Exception) as caught:
+            provider.chat([{"role": "user", "content": "q"}])
+        self.assertIn("Settings", str(caught.exception))
+        self.assertNotIn(KEY, str(caught.exception))
+
+
+class RemoteEnableTests(RemoteDeviceTests):
+    def test_a_remote_device_cannot_turn_the_librarian_on(self) -> None:
+        self.assertEqual(403, self.remote().put("/api/settings",
+                                                json={"librarianEnabled": True}).status_code)
+
+
 class KeyCheckTests(unittest.TestCase):
+    def test_an_unexpected_error_is_a_sentence_not_a_traceback(self) -> None:
+        import anthropic
+
+        with mock.patch.object(anthropic, "Anthropic") as client_cls:
+            client_cls.return_value.models.list.side_effect = ValueError(f"weird {KEY}")
+            problem = claude.check_key(KEY)
+        self.assertEqual("The key could not be checked (ValueError).", problem)
+
     def test_a_rejected_key_message_does_not_repeat_it(self) -> None:
         import anthropic
 

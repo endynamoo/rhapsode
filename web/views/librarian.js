@@ -112,7 +112,9 @@ export function createLibrarianView(deps) {
       button.hidden = !status.enabled;
       const note = $('#librarianNote');
       if (note) {
-        note.textContent = status.enabled && !status.ready ? status.reason : '';
+        note.textContent = status.enabled && !status.ready ? status.reason
+          : status.developerMode ? 'Developer mode (MURMUR_DEV_CLAUDE=1): answers come from Claude, in the cloud.'
+          : '';
         note.hidden = !note.textContent;
       }
     } catch (_) {
