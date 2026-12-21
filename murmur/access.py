@@ -36,8 +36,19 @@ def public_bind(host: str, argv: list[str]) -> bool:
     return False
 
 
-PUBLIC = config.PUBLIC if config.PUBLIC is not None else public_bind(config.HOST, sys.argv)
-TOKEN = config.access_token() if PUBLIC else ""
+def public() -> bool:
+    """Is this server open to other devices? Read when asked, not at import.
+
+    These were module constants computed at import, which was right only because
+    `runtime.apply()` happens to run before `server` is imported; a reordered import
+    would bind 0.0.0.0 with the token check switched off.
+    """
+    return bool(config.PUBLIC) if config.PUBLIC is not None else public_bind(config.HOST, sys.argv)
+
+
+def token() -> str:
+    """The remote token while the server is public, else ""."""
+    return config.access_token() if public() else ""
 
 
 def client_host(request: Request) -> str:
@@ -102,10 +113,10 @@ def same_origin(request: Request) -> bool:
     return parts.port == header.port
 
 
-__all__ = ["PUBLIC", "TOKEN", "access_urls", "client_host", "is_local", "local_host_ok",
-           "matches", "public_bind", "same_origin"]
+__all__ = ["access_urls", "client_host", "is_local", "local_host_ok",
+           "matches", "public", "public_bind", "same_origin", "token"]
 
 
 def access_urls() -> list[dict]:
     """Advertised URLs for this server, with the token only when the LAN is on."""
-    return netinfo.access_urls(config.PORT, TOKEN if PUBLIC else None)
+    return netinfo.access_urls(config.PORT, token() or None)
