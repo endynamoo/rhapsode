@@ -42,6 +42,11 @@ async def sidecar_guard(request: Request, call_next):
     with no Content-Type as JSON), and a rebound DNS name can read the answers.
     Refuse writes from another site and any Host that is not this machine.
     """
+    # The sidecar has no token: it must only ever answer this machine, even if it is
+    # started by hand with a wider --host than main() allows.
+    if not access.is_local(request):
+        return JSONResponse({"detail": "The engine sidecar only answers this machine."},
+                            status_code=403)
     if request.method not in {"GET", "HEAD", "OPTIONS"} and not access.same_origin(request):
         return JSONResponse({"detail": "Refused: this request came from another site."},
                             status_code=403)

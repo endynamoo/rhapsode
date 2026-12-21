@@ -182,11 +182,19 @@ def find_tool(name: str) -> str | None:
     return None
 
 
+#: A remote token shorter than this is guessable; generated tokens are 32 characters.
+MIN_TOKEN_LENGTH = 16
+
+
 def access_token() -> str:
     """Shared secret for non-loopback devices (created on first use)."""
     configured = os.environ.get("MURMUR_TOKEN", "").strip()
-    if configured:
+    if len(configured) >= MIN_TOKEN_LENGTH:
         return configured
+    if configured:
+        # Never echo the value: stderr ends up in app.log on windowed builds.
+        print(f"MURMUR_TOKEN is shorter than {MIN_TOKEN_LENGTH} characters; "
+              "using the token file instead.", file=sys.stderr)
 
     path = HOME / "access_token"
     try:
@@ -202,8 +210,12 @@ def access_token() -> str:
     token = secrets.token_urlsafe(24)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(token + "\n", "utf-8")
-        path.chmod(0o600)
+        # Private from the moment it exists: write-then-chmod left a window where the
+        # file had the default mode. (Windows ignores the mode; the per-user profile
+        # folder's ACL is what keeps it private there.)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(token + "\n")
     except OSError:
         pass
     return token

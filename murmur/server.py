@@ -46,9 +46,8 @@ async def _lifespan(_app: FastAPI):
     search.start_background(delay=2.0)
     if PUBLIC:
         print("Rhapsode is available on the network:")
-        for item in access.access_urls():
-            if item["label"] != netinfo.LOCAL_LABEL:
-                print(f"  {item['label']}: {item['url']}")
+        for line in netinfo.announce_lines(config.PORT):
+            print(line)
         print(f"  token file: {config.HOME / 'access_token'}", flush=True)
     yield
     # uvicorn is stopping: stop the painter and drop the voice model here, so the

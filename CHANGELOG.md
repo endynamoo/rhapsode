@@ -12,6 +12,16 @@ phrased for a user, not for a diff reader.
 
 ### Security
 
+- **The remote-access token is no longer written to the log.** With remote access on, the
+  addresses printed at startup carried the token, and the installed app writes that output
+  to `app.log`, the file people attach to bug reports. The addresses are printed without
+  it; the token stays in Settings and the private token file.
+- **A translation server set through `MURMUR_TRANSLATE_URL` must be on this machine,** like
+  one saved in Settings. An address elsewhere is now ignored instead of receiving the book.
+- **The engine sidecar answers only this machine.** It has no token of its own, so started
+  by hand on a wider address it now refuses every other device.
+- **A remote token set in `MURMUR_TOKEN` must be at least 16 characters,** and a new token
+  file is private from the moment it is created.
 - **Markup inside an EPUB is never served as a live page.** The route that hands a chapter
   its images and stylesheets also served the book's own `.xhtml` files as they were, on the
   app's address, so a script in a book opened in its own tab could read the library and the
@@ -36,6 +46,9 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **A quick read from the clipboard reaches open tabs at once,** instead of sometimes
+  waiting for the next 20-second keep-alive, and saving it no longer pauses audio that is
+  playing. Text over 5 MB is refused with a clear message.
 - **The word mark follows the voice through numbers, dates and prices.** Kokoro reports when
   each sound is spoken, but a word like "1984," or "$3.50" is spoken as several words, and any
   sentence holding one fell back to guessing every word's time from its length - so the mark

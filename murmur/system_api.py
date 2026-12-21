@@ -14,7 +14,7 @@ import re
 import sys
 import threading
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -23,6 +23,7 @@ from . import (
     bootstrap,
     config,
     enginesetup,
+    events,
     extract,
     ffmpeg,
     fonts,
@@ -456,26 +457,14 @@ def audio(name: str, request: Request):
 
 
 # ---------------------------------------------------------------- event bus
-_subscribers: set[asyncio.Queue] = set()
-
-
-def broadcast(message: dict) -> bool:
-    """Push a message to every open tab. Returns whether any tab got it."""
-    delivered = False
-    for queue in list(_subscribers):
-        try:
-            queue.put_nowait(message)
-            delivered = True
-        except Exception:
-            _subscribers.discard(queue)
-    return delivered
+# The bus itself lives in murmur.events (thread-safe); `broadcast` stays importable here.
+broadcast = events.broadcast
 
 
 @router.get("/api/events")
 async def events():
     """Server-sent events so an open tab can pick up quick-read requests."""
-    queue: asyncio.Queue = asyncio.Queue()
-    _subscribers.add(queue)
+    queue = events.subscribe()
 
     async def stream():
         try:
@@ -487,7 +476,7 @@ async def events():
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
         finally:
-            _subscribers.discard(queue)
+            events.unsubscribe(queue)
 
     return StreamingResponse(
         stream(),
@@ -497,9 +486,31 @@ async def events():
 
 
 # ---------------------------------------------------------------- clipboard and quick read
+async def _quick_read_body(request: Request) -> bytes:
+    """Read the body on the loop (cheap), refusing it past the cap before it is kept."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > QUICK_READ_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="That text is too long for a quick read.")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > QUICK_READ_MAX_BYTES:
+            raise HTTPException(status_code=413,
+                                detail="That text is too long for a quick read.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+#: Quick read is pasted or shared text. A body past this is refused rather than parsed.
+QUICK_READ_MAX_BYTES = 5_000_000
+
+
 @router.post("/api/quick-read")
-async def quick_read(request: Request) -> dict:
-    raw = (await request.body()).decode("utf-8", errors="replace").strip()
+def quick_read(body: bytes = Depends(_quick_read_body)) -> dict:
+    """A plain `def`, so FastAPI runs it in its thread pool: splitting and saving the
+    text is synchronous SQLite work that must not hold the loop streaming the audio."""
+    raw = body.decode("utf-8", errors="replace").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="No text was provided.")
     lines = [line for line in raw.splitlines() if line.strip()]
