@@ -1,4 +1,10 @@
-"""Translate sentences with the bundled Swift worker (Apple Translation)."""
+"""Translate sentences for a voice in another language.
+
+Three backends, tried in order by `TranslatorChain`: Apple Translation through the
+bundled Swift worker (macOS), the on-device llama.cpp server this app can install
+(`localmt`), and any OpenAI-compatible server on this machine. Every backend is local;
+nothing is sent off the machine.
+"""
 from __future__ import annotations
 
 import json

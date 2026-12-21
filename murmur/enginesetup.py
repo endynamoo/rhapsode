@@ -162,17 +162,19 @@ def start() -> dict:
             _state.update(running=False, done=False, error=str(exc))
             return status()
 
+    child = _child  # stop() sets the global to None; pump keeps its own handle
+
     def pump() -> None:
-        assert _child is not None
+        assert child is not None
         try:
-            for line in _child.stdout:
+            for line in child.stdout:
                 text = line.rstrip()
                 if not text:
                     continue
                 with _lock:
                     _state["lines"].append(text)
                     del _state["lines"][:-_MAX_LINES]
-            code = _child.wait()
+            code = child.wait()
             with _lock:
                 _state["running"] = False
                 if code == 0:

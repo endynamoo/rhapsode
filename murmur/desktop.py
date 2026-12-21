@@ -1,7 +1,8 @@
-"""Native macOS window for Rhapsode.
+"""The desktop window for Rhapsode (macOS, Windows and Linux).
 
-Runs the existing FastAPI server inside the app process and shows the UI in a
-WKWebView via pywebview. This is the entry point used by the packaged `.app`.
+Runs the existing FastAPI server inside the app process and shows the UI through
+pywebview (WKWebView on macOS, WebView2 on Windows). This is the entry point the
+packaged app uses.
 """
 from __future__ import annotations
 
@@ -103,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             import faulthandler
 
             faulthandler.enable(file=log, all_threads=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 - nowhere to report it yet: stderr is not set up
             pass
     if sys.stderr is None:  # windowed builds (console=False / pythonw): stdio
         sys.stderr = log if log is not None else open(os.devnull, "w", encoding="utf-8")

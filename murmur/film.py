@@ -672,66 +672,6 @@ def _has_lettering(path: Path) -> bool:
         return False
 
 
-def _has_bubble(path: Path, max_width: int = 480) -> bool:
-    """Detect a large enclosed white speech bubble, even when OCR fails."""
-    try:
-        from PIL import Image
-
-        image = Image.open(path).convert("L")
-        width, height = image.size
-        scale = min(1.0, max_width / width)
-        image = image.resize(
-            (max(16, int(width * scale)), max(9, int(height * scale))),
-            Image.BILINEAR,
-        )
-        data = np.asarray(image)
-        height, width = data.shape
-        white = data > 235
-        seen = np.zeros_like(white, dtype=bool)
-
-        for y in range(height):
-            for x in range(width):
-                if not white[y, x] or seen[y, x]:
-                    continue
-                todo = deque([(y, x)])
-                seen[y, x] = True
-                area = 0
-                x0 = x1 = x
-                y0 = y1 = y
-                while todo:
-                    cy, cx = todo.popleft()
-                    area += 1
-                    x0, x1 = min(x0, cx), max(x1, cx)
-                    y0, y1 = min(y0, cy), max(y1, cy)
-                    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                        ny, nx = cy + dy, cx + dx
-                        if 0 <= ny < height and 0 <= nx < width and white[ny, nx] and not seen[ny, nx]:
-                            seen[ny, nx] = True
-                            todo.append((ny, nx))
-                if area < 0.004 * height * width:
-                    continue
-                if x0 < 1 or y0 < 1 or x1 > width - 2 or y1 > height - 2:
-                    continue
-                box_width, box_height = x1 - x0 + 1, y1 - y0 + 1
-                if box_width < 0.06 * width or box_height < 0.04 * height:
-                    continue
-                if box_width > 0.9 * width or box_height > 0.8 * height:
-                    continue
-                if area / (box_width * box_height) < 0.35:
-                    continue
-                patch = data[y0:y1 + 1, x0:x1 + 1]
-                if (patch < 80).mean() < 0.02:
-                    continue
-                ring = data[max(0, y0 - 2):min(height, y1 + 3),
-                            max(0, x0 - 2):min(width, x1 + 3)]
-                border = np.concatenate([ring[0], ring[-1], ring[:, 0], ring[:, -1]])
-                if (border < 100).mean() >= 0.15:
-                    return True
-    except Exception:
-        pass
-    return False
-
-
 def _clean_lettering(path: Path, scene: Scene, model: str,
                      width: int, height: int) -> None:
     if not model.startswith("flux"):

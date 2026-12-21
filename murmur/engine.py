@@ -232,7 +232,15 @@ class TTSEngine:
             raise RuntimeError(f"Could not prepare {lang} phonemes: {exc}") from exc
 
         with self._compute:
-            audio, sample_rate, timings = self._model.create_timed(  # type: ignore[union-attr]
+            # Take one reference: unload() (a quit) can set self._model to None between
+            # load() above and this call, which raised AttributeError on None.
+            model = self._model
+            if model is None:
+                self.load()
+                model = self._model
+            if model is None:
+                raise RuntimeError("The voice model is not loaded.")
+            audio, sample_rate, timings = model.create_timed(
                 payload,
                 voice=voice,
                 speed=1.0,
@@ -267,9 +275,11 @@ class TTSEngine:
         # same time; with a temp name derived only from the cache key, the second writer
         # replaced a file the first had already moved, or published a half-written WAV.
         tmp_wav, tmp_meta = self._temp_paths(wav_path, meta_path)
-        sf.write(tmp_wav, np.asarray(audio, dtype=np.float32), sample_rate, subtype="PCM_16")
-        tmp_meta.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
         try:
+            # The writes are inside the try: a full disk failing sf.write used to leave
+            # the temp files behind.
+            sf.write(tmp_wav, np.asarray(audio, dtype=np.float32), sample_rate, subtype="PCM_16")
+            tmp_meta.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
             os.replace(tmp_wav, wav_path)
             os.replace(tmp_meta, meta_path)
         finally:

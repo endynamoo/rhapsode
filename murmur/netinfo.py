@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import subprocess
+import time
 
 from . import proc
 _TAILSCALE_RE = re.compile(r"inet (100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)")
@@ -18,15 +19,33 @@ def _run(command: list[str], timeout: float = 2.0) -> str:
         return ""
 
 
+_STATUS_TTL = 10.0
+_status_cache: tuple[float, dict] | None = None
+
+
+def _tailscale_status() -> dict:
+    """`tailscale status --json`, parsed, cached for a few seconds.
+
+    One /api/network call ran the CLI twice (state, then name), each with a 3 s
+    timeout; the answer does not change between the two.
+    """
+    global _status_cache
+    now = time.monotonic()
+    if _status_cache is not None and now - _status_cache[0] < _STATUS_TTL:
+        return _status_cache[1]
+    output = _run(["tailscale", "status", "--json"], timeout=3.0)
+    try:
+        data = json.loads(output) if output else {}
+        data = data if isinstance(data, dict) else {}
+    except ValueError:
+        data = {}
+    _status_cache = (now, data)
+    return data
+
+
 def tailscale_state() -> str:
     """BackendState from the CLI, or 'unknown' when it is not installed."""
-    output = _run(["tailscale", "status", "--json"], timeout=3.0)
-    if not output:
-        return "unknown"
-    try:
-        return str(json.loads(output).get("BackendState") or "unknown")
-    except (ValueError, AttributeError):
-        return "unknown"
+    return str(_tailscale_status().get("BackendState") or "unknown")
 
 
 def tailscale_ips() -> list[str]:
@@ -42,17 +61,12 @@ def tailscale_ips() -> list[str]:
 
 
 def tailscale_name() -> str:
-    if tailscale_state() != "Running":
+    data = _tailscale_status()
+    if data.get("BackendState") != "Running":
         return ""
-    output = _run(["tailscale", "status", "--json"], timeout=3.0)
-    if not output:
-        return ""
-    try:
-        data = json.loads(output)
-        name = (data.get("Self") or {}).get("DNSName") or ""
-        return name.rstrip(".")
-    except (ValueError, AttributeError):
-        return ""
+    self_info = data.get("Self")
+    name = self_info.get("DNSName") if isinstance(self_info, dict) else ""
+    return str(name or "").rstrip(".")
 
 
 def lan_ips() -> list[str]:

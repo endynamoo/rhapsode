@@ -6,13 +6,14 @@ Murmur engine sidecar, so both expose an identical contract.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import film, imaging, store
+from . import export_api, film, imaging, store
 from .voices import DEFAULT_VOICE, VOICES
 
 router = APIRouter()
@@ -67,8 +68,10 @@ def film_plan(doc: str, chapter: int = 0) -> dict:
         # twenty-second load can happen without anybody waiting for it.
         try:
             film.warm_engine()
-        except Exception:  # noqa: BLE001 - warming never fails a plan
-            pass
+        except Exception as exc:  # noqa: BLE001 - warming never fails a plan
+            # The scene itself reports a painter problem when it is painted; this only
+            # leaves a trace of why the early warm-up did not happen.
+            print(f"Stills engine warm-up skipped: {exc}", file=sys.stderr)
     return {
         "doc": document["id"],
         "chapter": chapter,
@@ -250,8 +253,9 @@ def film_video(job_id: str):
     path = Path(job["file"])
     if not path.exists():
         raise HTTPException(status_code=404)
-    safe = re.sub(r"[^\w\s-]", "", job.get("title", "murmur"))[:80].strip() or "murmur"
-    return FileResponse(path, media_type="video/mp4", filename=f"{safe}.mp4")
+    # Same naming rule as audio exports: one place decides what a safe filename is.
+    name = export_api.export_name({"title": job.get("title", "murmur"), "ext": "mp4"})
+    return FileResponse(path, media_type="video/mp4", filename=name)
 
 
 @router.delete("/api/film/{job_id}")

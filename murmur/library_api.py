@@ -272,12 +272,18 @@ def _render_page_png(doc_id: str, page: int, dpi: int) -> Path | None:
             import pypdfium2 as pdfium
 
             pdf = pdfium.PdfDocument(str(source))
-            if page >= len(pdf):
+            try:
+                if page >= len(pdf):
+                    return None
+                # Close the page and the document even when rendering raises: the old
+                # path returned from the except with the document still open.
+                page_obj = pdf[page]
+                try:
+                    image = page_obj.render(scale=dpi / 72.0).to_pil().convert("RGB")
+                finally:
+                    page_obj.close()
+            finally:
                 pdf.close()
-                return None
-            bitmap = pdf[page].render(scale=dpi / 72.0)
-            image = bitmap.to_pil().convert("RGB")
-            pdf.close()
         except Exception:
             return None
     _publish(cached, lambda tmp: image.save(tmp, format="PNG"))

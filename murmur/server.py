@@ -11,7 +11,7 @@ import contextlib
 import threading
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import access, config, export_api, netinfo, search, store
@@ -175,4 +175,4 @@ def index() -> FileResponse:
 
 @app.get("/favicon.ico")
 def favicon():
-    return JSONResponse({}, status_code=204)
+    return Response(status_code=204)  # a 204 carries no body
