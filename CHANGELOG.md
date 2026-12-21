@@ -51,6 +51,17 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Stills keep painting on Linux and macOS after the app was closed mid-paint.** The
+  painter's lock was never cleared there, so the next session reported "another painter
+  is running" for good. It is also kept in the app's data folder, not your home folder.
+- **Repainting a scene no longer loses the picture you had** when the painter returns
+  without a new image; the old still is put back and the reason is shown.
+- **The retry for a still with panel borders really repaints,** two requests for the same
+  scene no longer paint it twice, and a stuck video encode stops after an hour or when
+  you cancel instead of holding up every later chapter.
+- **Chapter videos burn their subtitles in from any folder,** including one with an
+  apostrophe in its name, and the word highlight starts with the first word instead of
+  running ahead of the voice.
 - **Deleting the search index while Rhapsode runs no longer breaks search until restart.**
   The new, empty index never got its tables, and the error was hidden as "no results".
   Real index errors are now reported instead of looking like an empty search.
