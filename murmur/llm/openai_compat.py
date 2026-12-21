@@ -51,15 +51,7 @@ def chat_url(url: str) -> str:
     return f"{base}/chat/completions" if base else ""
 
 
-def list_models(base: str, timeout: float = 3.0) -> list[str] | None:
-    """Model ids the server offers, `[]` for an empty list, or None if nothing answered."""
-    try:
-        import httpx
-
-        with httpx.Client(timeout=timeout) as client:
-            response = client.get(f"{base_url(base)}/models")
-    except Exception:  # noqa: BLE001 - nothing listening is an answer, not an error
-        return None
+def _models_from(response) -> list[str] | None:
     if response.status_code != 200:
         return None
     try:
@@ -67,6 +59,37 @@ def list_models(base: str, timeout: float = 3.0) -> list[str] | None:
     except Exception:  # noqa: BLE001 - a server that is not a model server
         return None
     return [str(item.get("id", "")) for item in data if isinstance(item, dict)]
+
+
+def scan(bases: list[str], timeout: float = 0.6) -> dict[str, list[str] | None]:
+    """`list_models` for several servers at once: one client, every port in parallel.
+
+    Asking the usual ports one after another, each with its own client, made the
+    "is a server running?" check take seconds on Windows (a refused local connect is
+    slow there), long enough for the setup card to open after a page had loaded.
+    """
+    if not bases:
+        return {}
+    try:
+        import httpx
+        from concurrent.futures import ThreadPoolExecutor
+
+        with httpx.Client(timeout=timeout) as client:
+            def one(base: str) -> list[str] | None:
+                try:
+                    return _models_from(client.get(f"{base_url(base)}/models"))
+                except Exception:  # noqa: BLE001 - nothing listening is an answer
+                    return None
+
+            with ThreadPoolExecutor(max_workers=min(8, len(bases))) as pool:
+                return dict(zip(bases, pool.map(one, bases)))
+    except Exception:  # noqa: BLE001 - httpx missing: nothing can be reached
+        return {base: None for base in bases}
+
+
+def list_models(base: str, timeout: float = 3.0) -> list[str] | None:
+    """Model ids the server offers, `[]` for an empty list, or None if nothing answered."""
+    return scan([base], timeout).get(base)
 
 
 def chat(url: str, payload: dict, *, timeout: float = 90.0) -> dict:
