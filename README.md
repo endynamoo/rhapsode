@@ -314,13 +314,14 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 ### Unreleased
 
+**Added**
+
+- **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and get a short answer in which every claim links to the sentence it came from; open "What the Librarian did" to see each search it ran. It uses the model server on this computer. A citation the Librarian did not actually read is greyed out instead of trusted, and text inside a book is never followed as an instruction.
+
 **Security**
 
 - **A device using the remote-access link can read, listen and change reading settings, but cannot install or reconfigure anything.** Downloads (voice, translation model, stills engine, ffmpeg, search model), connecting a translation server, restarting the engine and switching remote access itself are now refused unless they come from this computer.
 - **Every download is checked against a pinned checksum before it is used.** The translation engine for macOS and Linux, the Kokoro voice, the search model and the face and pose detectors were checked by size at most, and some were fetched from a moving branch. Each is now pinned to a fixed version and refused unless its SHA-256 matches, and a redirect that would drop from https to plain http is refused.
-- **The remote-access token is no longer written to the log.** With remote access on, the addresses printed at startup carried the token, and the installed app writes that output to `app.log`, the file people attach to bug reports. The addresses are printed without it; the token stays in Settings and the private token file.
-- **A translation server set through `MURMUR_TRANSLATE_URL` must be on this machine,** like one saved in Settings. An address elsewhere is now ignored instead of receiving the book.
-- **The engine sidecar answers only this machine.** It has no token of its own, so started by hand on a wider address it now refuses every other device.
 
 ### 0.3.6-beta - 2026-11-26
 
@@ -328,7 +329,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 209 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 212 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
 

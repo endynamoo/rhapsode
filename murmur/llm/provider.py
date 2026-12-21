@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 from .openai_compat import Endpoint, TransportError, chat
 
@@ -35,6 +35,9 @@ class ChatResult:
     #: "end_turn", "tool_use", "max_tokens" or "error".
     stop_reason: str = "end_turn"
     model: str = ""
+    #: The provider's own reply, for providers that must get it back unchanged on the
+    #: next turn (Claude's thinking blocks). The agent stores it as `_raw`.
+    raw: Any = None
 
 
 class ModelProvider(Protocol):
@@ -106,7 +109,10 @@ class LocalProvider:
         found = self.endpoint()
         if found is None:
             raise TransportError("No model server on this machine is configured or running.")
-        payload: dict = {"model": found.model, "messages": messages, "stream": False,
+        # Only the OpenAI fields: `_raw` (another provider's native reply) is not JSON.
+        keep = ("role", "content", "tool_calls", "tool_call_id")
+        clean = [{key: m[key] for key in keep if key in m} for m in messages]
+        payload: dict = {"model": found.model, "messages": clean, "stream": False,
                          "max_tokens": max_tokens, "temperature": temperature}
         if tools:
             payload["tools"] = _openai_tools(tools)

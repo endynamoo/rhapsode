@@ -99,6 +99,9 @@ class SmokeTests(unittest.TestCase):
             # This server has no voice weights, i.e. it looks like a first run. The gate is
             # tested on its own below; every other journey wants it out of the way.
             "MURMUR_FIRST_RUN": "0",
+            # A GPU machine with no stills engine would offer a third card on every page,
+            # but only on such a machine (CI has none). The card's own test fakes /api/engine.
+            "MURMUR_ENGINE_SETUP": "0",
             "MURMUR_PORT": str(cls.port),
             "MURMUR_SEMANTIC": "off",
         }
@@ -190,6 +193,13 @@ class SmokeTests(unittest.TestCase):
     def open_app(self) -> None:
         self.page.goto(self.base + "/", wait_until="load")
         self.page.wait_for_selector(".lib-item, .lib-empty, .empty-title")
+        # The first-run cards open only after server probes return. Wait (briefly) for that
+        # decision, so a card cannot open after it has been dismissed.
+        try:
+            self.page.wait_for_selector("html[data-cards-decided='1']", state="attached",
+                                        timeout=5000)
+        except Exception:
+            pass  # the voice step before it is still running: nothing to race yet
         # The first-run overlays are part of the product, but a journey that is about the
         # library must not be blocked by one. They appeared on Linux CI but not on the
         # developer's machine, which turned every click into a 15-second timeout.
@@ -390,6 +400,48 @@ class SmokeTests(unittest.TestCase):
         )
         # Leave the suite's data folder as it found it.
         httpx.put(f"{self.base}/api/settings", json={"highlightWords": True}, timeout=10)
+
+    def test_the_librarian_is_off_then_answers_with_a_citation_that_opens_the_book(self) -> None:
+        # Only this test's own setting: the server is shared by the whole suite, and a
+        # changed first-run setting here would put a setup card over later tests.
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+        self.open_app()
+        # The first-run cards (voice, translation, stills engine) depend on this machine
+        # and arrive asynchronously; this journey is about the Librarian, so keep them shut.
+        self.page.add_style_tag(content="#firstRun,#translateSetup,#engineSetup{display:none!important}")
+        self.assertFalse(self.page.locator("#librarianBtn").is_visible(), "off by default")
+        doc_id = self.doc["id"]
+        # The real agent needs a model server; the panel's job is to render what it says.
+        self.page.route("**/api/librarian", lambda route: route.fulfill(json={
+            "enabled": True, "installed": True, "ready": True, "reason": ""}))
+        self.page.route("**/api/librarian/ask", lambda route: route.fulfill(json={
+            "question": "q", "seconds": 1.2, "grounded": False,
+            "answer": f"It opens the book [{doc_id}:2] and not [ffffffffffff:9].",
+            "citations": [{"cite": f"{doc_id}:2", "docId": doc_id, "unit": 2,
+                           "title": "Cited", "text": "<b>not markup</b>"}],
+            "ungrounded": ["ffffffffffff:9"],
+            "steps": [{"tool": "search_library", "summary": "Searched your library for \u201cbook\u201d (1 passages)",
+                       "error": None}],
+        }))
+        self.open_settings()
+        self.page.click("#setLibrarian")
+        self.page.wait_for_selector("#setLibrarian[aria-checked='true']")
+        self.page.locator("#settingsModal [data-close]").first.click()
+        self.page.wait_for_selector("#settingsModal", state="hidden")
+        self.page.wait_for_selector("#librarianBtn:not([hidden])")
+        self.page.click("#librarianBtn")
+        self.page.fill("#librarianInput", "Where is it?")
+        self.page.click("#librarianAsk")
+        self.page.wait_for_selector("#librarianResult:not([hidden])")
+        chips = self.page.locator(".cite-chip")
+        self.assertEqual(2, chips.count())
+        self.assertTrue(chips.nth(1).is_disabled(), "an invented citation is not clickable")
+        self.assertEqual(0, self.page.locator("#librarianSources b").count(),
+                         "book text is shown as text, never as markup")
+        chips.first.click()
+        self.page.wait_for_selector("#librarianModal", state="hidden")
+        self.page.wait_for_selector("#reader .unit, #reader p")
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
 
     def test_the_mark_is_on_the_page_before_the_voice_starts(self) -> None:
         # At a sentence boundary the clip used to start playing and the mark only

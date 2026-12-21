@@ -1,6 +1,6 @@
 # Librarian: agents over your library (design)
 
-**Status:** approved 2026-12-21. Build order: full code review and refactor of the repo first, then this design.
+**Status:** approved 2026-12-21. Refactor done (PRs #192, #200-#206). Phase 1 built (local model, plus a developer-only Claude provider). Next: the cloud opt-in (decision 5).
 **Replaces:** TermDesk (`C:\Apps\termdesk\DESIGN.md`). TermDesk's glossary checks, reviewer approval and evals-first approach move here, into an app that already ships.
 **Why:** this is the "You will" list from current AI-engineer postings (multi-step agents with tools, agent handoffs, MCP, prompts and skills, RAG with a vector store, workflow tools, guardrails and human approval, evals and tracing, plain-language explanations), built into a shipped product instead of a demo.
 
@@ -222,3 +222,15 @@ Work runs the usual way: up to 5 sub-agents in worktrees, the orchestrator merge
 2. **Claude provider: developer-only.** It's built and tested, but **not shipped as a user opt-in** until key handling (keychain storage, no key in logs, crash dumps, traces or exports, the redaction tests) has passed a dedicated security review and its tests. The release build ships the local provider only. The Claude code path stays behind a developer flag (`MURMUR_DEV_CLAUDE=1`).
 3. **Corpus:** public-domain books, including the Faraday electrical research already in the maintainer's library (public domain), plus Project Gutenberg texts.
 4. **The Librarian panel ships off by default** behind a Settings switch.
+5. **Local or cloud is the reader's choice (2026-12-21, after the phase 1 evals).** On the same
+   13 questions the bundled 7B model answered 15% correctly and Claude Opus 5.5 answered 100%
+   (`docs/librarian-evals.md`, `docs/librarian-evals-claude.md`). So the Librarian offers both,
+   and says so plainly:
+   - **Local:** private and free, nothing leaves the computer, less accurate.
+   - **Cloud AI:** the reader's own API key; the question and the passages the Librarian reads
+     are sent to that provider. Opt-in per provider, with a notice before the first request.
+   Reading, translation and search stay local either way. This is stated in the README and the
+   Settings copy; anyone who wants a local-only build can fork it (MIT).
+   Shipping the cloud option still waits for key handling (decision 2): the key in the OS
+   keychain, never in murmur.db, settings, logs, errors, traces or exports, with tests that
+   prove it, and a dedicated security review.

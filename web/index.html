@@ -72,6 +72,9 @@
         <button class="icon-btn" id="searchBtn" title="Search library (Ctrl+F)" aria-label="Search library">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20.2 20.2-3.6-3.6"/></svg>
         </button>
+        <button class="icon-btn" id="librarianBtn" title="Ask the Librarian about your books" aria-label="Ask the Librarian" hidden>
+          <svg viewBox="0 0 24 24"><path d="M4 5h6a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H4zM20 5h-6a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h7z"/></svg>
+        </button>
         <div class="view-toggle" id="viewToggle" hidden>
           <button data-view="book" class="is-active" title="Book view">Book</button>
           <button data-view="cinema" title="Manga view">Manga</button>
@@ -276,6 +279,35 @@
 </div>
 
 <!-- ───────────────────────── search ───────────────────────── -->
+<div class="modal" id="librarianModal" hidden>
+  <div class="modal-card librarian-card" role="dialog" aria-modal="true" aria-labelledby="librarianHeading">
+    <div class="modal-head">
+      <h2 id="librarianHeading">Ask the Librarian</h2>
+      <button class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="search-body">
+      <p class="librarian-intro">Questions about your books, answered from their text. Every claim links to the sentence it comes from.</p>
+      <p class="librarian-note" id="librarianNote" hidden></p>
+      <div class="librarian-ask">
+        <input class="field" id="librarianInput" type="text" maxlength="2000" placeholder="Where does the narrator first mention the lighthouse?" autocomplete="off">
+        <button class="btn-primary" id="librarianAsk" type="button">Ask</button>
+      </div>
+      <p class="librarian-state" id="librarianState" role="status" aria-live="polite"></p>
+      <div id="librarianResult" hidden>
+        <div id="librarianAnswer" class="librarian-answer"></div>
+        <h3 class="librarian-sub">Sources</h3>
+        <ol id="librarianSources" class="librarian-sources"></ol>
+        <details class="librarian-activity">
+          <summary>What the Librarian did</summary>
+          <ol id="librarianSteps"></ol>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="searchModal" hidden>
   <div class="modal-card search-card" role="dialog" aria-modal="true" aria-labelledby="searchHeading">
     <div class="modal-head">
@@ -412,6 +444,10 @@
       <div class="setting">
         <div><label>Highlight the spoken word</label><p>Mark each word as the voice reaches it, in Book and in translated text. Manga has no words to follow, so it never highlights</p></div>
         <button class="switch" id="setHighlightWords" role="switch" aria-checked="true"><i></i></button>
+      </div>
+      <div class="setting">
+        <div><label>Librarian</label><p>Ask questions about your books and get answers that cite the page. Uses the model server on this computer.</p></div>
+        <button class="switch" id="setLibrarian" role="switch" aria-checked="false" aria-label="Turn on the Librarian"><i></i></button>
       </div>
       <div class="setting">
         <div><label>Remote access</label><p id="remoteStatus">Off — this device only</p></div>

@@ -2038,3 +2038,39 @@ body.focus .focus-exit { display: inline-flex; }
   color: var(--muted);
   white-space: pre-wrap;
 }
+
+/* ── Librarian (docs/LIBRARIAN.md) ───────────────────────────────── */
+.librarian-intro, .librarian-note, .librarian-state { margin: 0 0 12px; color: var(--muted, inherit); }
+.librarian-note { color: var(--warn, #c47f00); }
+.librarian-ask { display: flex; gap: 8px; margin-bottom: 8px; }
+.librarian-ask .field { flex: 1; }
+.librarian-answer .librarian-text { line-height: 1.6; margin: 8px 0; }
+.cite-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 1.5em; height: 1.5em; margin: 0 2px; padding: 0 4px;
+  border-radius: 999px; border: 1px solid currentColor; background: transparent;
+  color: var(--accent, inherit); font-size: 0.75em; cursor: pointer; vertical-align: super;
+}
+.cite-chip.is-ungrounded { opacity: 0.45; cursor: not-allowed; text-decoration: line-through; }
+.librarian-warning { color: var(--warn, #c47f00); font-size: 0.9em; }
+.librarian-sub { font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.06em; margin: 16px 0 6px; }
+.librarian-sources { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 6px; }
+.librarian-source {
+  display: grid; gap: 2px; width: 100%; text-align: left; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.3)); background: transparent;
+  color: inherit; cursor: pointer;
+}
+.librarian-source span { opacity: 0.8; font-size: 0.92em; }
+.librarian-activity { margin-top: 14px; font-size: 0.9em; }
+.librarian-activity ol { margin: 8px 0 0 18px; }
+.librarian-activity .is-error { color: var(--warn, #c47f00); }
+.librarian-activity .librarian-time { list-style: none; opacity: 0.7; margin-left: -18px; }
+/* Same frame as the search card, under its own name so the two never match each
+   other's selectors. */
+.modal-card.librarian-card { width: min(760px, 100%); max-height: 88vh; display: flex;
+  flex-direction: column; overflow: hidden; }
+.librarian-card .modal-head { flex: none; border-bottom: 1px solid var(--line); }
+.librarian-card .search-body { overflow-y: auto; }
+/* `hidden` must win over the icon button's own display (the Librarian button is
+   hidden until Settings turns it on). */
+.icon-btn[hidden] { display: none; }
