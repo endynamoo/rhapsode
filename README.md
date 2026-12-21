@@ -6,7 +6,8 @@
 Drop in a book, a PDF, an EPUB, a scanned page, a screenshot or a web page and Rhapsode speaks
 it in a local text-to-speech voice, follows the words with the voice, translates each sentence
 before it is read, and — if you want — paints a still for each scene. Everything runs offline
-on your own machine: no account, no cloud, no per-word billing, no upload.
+on your own machine: no account, no cloud, no per-word billing, no upload. The one optional
+exception is the Librarian, which can use a cloud AI **only if you choose to** (see below).
 
 **[Download the latest release](https://github.com/endynamoo/rhapsode/releases/latest)** —
 Windows installer (per-user, no admin), macOS DMG for Apple Silicon or Intel (ad-hoc signed),
@@ -101,6 +102,14 @@ engine, with the word timings in step - and it is where the translation clip is 
   or by meaning, with the snippet marked and a jump straight to that sentence
   (`Ctrl+F`). Keyword search needs nothing extra; the 23 MB meaning model is
   optional, off by default, and downloads only when you ask.
+- **The Librarian (optional, off by default)** — ask a question about your books and get a
+  short answer where every claim links to the sentence it came from. **Local or cloud is your
+  choice:** the model on this computer keeps everything private and free but answers less
+  well; a cloud AI (Claude, with your own API key) answers far better, and sends your question
+  and the passages it reads to that provider. On the same 13 test questions the local 7B model
+  answered 15% correctly and Claude 100% ([evals](docs/librarian-evals-claude.md)). Your key is
+  kept in the system keychain, never in Rhapsode's files or logs, and nothing goes to the
+  cloud until you have saved a key and accepted a notice saying exactly what is sent.
 - **It is quick because it is warm** — opening a book queues the audio for the first
   sentences in the background, so the first press of Play is a cached clip rather
   than a wait. 54 voices · 9 languages · 0.75–3× · 20 themes · your place remembered
@@ -108,7 +117,9 @@ engine, with the word timings in step - and it is where the translation clip is 
 
 Everything stays on the machine: the voice model, the audio cache, the stills and
 the library are local files. Nothing is uploaded, and remote access is off unless
-you deliberately turn it on and hand out the tokenised link.
+you deliberately turn it on and hand out the tokenised link. The only thing that can
+ever leave is what the Librarian sends to a cloud AI you chose yourself; if you would
+rather that option did not exist at all, Rhapsode is MIT-licensed, so fork it and remove it.
 
 ## Who this is for
 
@@ -317,11 +328,11 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 **Added**
 
 - **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and get a short answer in which every claim links to the sentence it came from; open "What the Librarian did" to see each search it ran. It uses the model server on this computer. A citation the Librarian did not actually read is greyed out instead of trusted, and text inside a book is never followed as an instruction.
+- **Local or cloud AI for the Librarian is your choice.** Settings > Librarian model: "On this computer" (private, free, less accurate) or Claude with your own API key (much better answers; your question and the passages it reads are sent to Anthropic). The key is checked with Anthropic, then kept in the system keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service), never in Rhapsode's files or logs, and is never shown again. Nothing is sent until you have saved a key and accepted a notice that says what is sent, and only this computer, not a remote device, can turn the cloud option on.
 
 **Security**
 
 - **A device using the remote-access link can read, listen and change reading settings, but cannot install or reconfigure anything.** Downloads (voice, translation model, stills engine, ffmpeg, search model), connecting a translation server, restarting the engine and switching remote access itself are now refused unless they come from this computer.
-- **Every download is checked against a pinned checksum before it is used.** The translation engine for macOS and Linux, the Kokoro voice, the search model and the face and pose detectors were checked by size at most, and some were fetched from a moving branch. Each is now pinned to a fixed version and refused unless its SHA-256 matches, and a redirect that would drop from https to plain http is refused.
 
 ### 0.3.6-beta - 2026-11-26
 
@@ -329,7 +340,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 212 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 213 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
 

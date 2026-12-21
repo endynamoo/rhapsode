@@ -139,7 +139,10 @@ def read_settings() -> dict:
 #: Settings that reconfigure the machine rather than the reading: only this machine
 #: may change them, even with the remote token.
 LOCAL_ONLY_SETTINGS = frozenset({"remoteAccess", "translateUrl", "translateModel",
-                                 "translateVariant"})
+                                 "translateVariant",
+                                 # Sending book passages to a cloud provider is this
+                                 # computer's owner's decision, not a remote device's.
+                                 "librarianProvider", "librarianCloudConsent"})
 
 
 @router.put("/api/settings")

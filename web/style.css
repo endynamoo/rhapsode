@@ -2074,3 +2074,11 @@ body.focus .focus-exit { display: inline-flex; }
 /* `hidden` must win over the icon button's own display (the Librarian button is
    hidden until Settings turns it on). */
 .icon-btn[hidden] { display: none; }
+
+.librarian-cloud { padding: 4px 0 12px; display: grid; gap: 8px; }
+.librarian-cloud-notice { margin: 0; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--line, rgba(127,127,127,.3)); font-size: 0.92em; }
+.librarian-key-row { display: flex; gap: 8px; }
+.librarian-key-row .field { flex: 1; }
+.librarian-key-state { margin: 0; font-size: 0.9em; opacity: 0.85; }
+.librarian-cloud-actions { display: flex; gap: 8px; }

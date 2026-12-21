@@ -201,7 +201,7 @@ const {
 
 // The Librarian panel (off until Settings > Librarian is on). openDoc and closeModals
 // are function declarations below, so they can be handed over here.
-const librarianView = createLibrarianView({ $, api, toast, openDoc, closeModals });
+const librarianView = createLibrarianView({ $, api, toast, openDoc, closeModals, saveSettings });
 
 document.addEventListener('DOMContentLoaded', init);
 

@@ -17,6 +17,13 @@ phrased for a user, not for a diff reader.
   Librarian did" to see each search it ran. It uses the model server on this computer. A
   citation the Librarian did not actually read is greyed out instead of trusted, and text
   inside a book is never followed as an instruction.
+- **Local or cloud AI for the Librarian is your choice.** Settings > Librarian model: "On this
+  computer" (private, free, less accurate) or Claude with your own API key (much better answers;
+  your question and the passages it reads are sent to Anthropic). The key is checked with
+  Anthropic, then kept in the system keychain (Windows Credential Manager, macOS Keychain, Linux
+  Secret Service), never in Rhapsode's files or logs, and is never shown again. Nothing is sent
+  until you have saved a key and accepted a notice that says what is sent, and only this
+  computer, not a remote device, can turn the cloud option on.
 
 ### Security
 
