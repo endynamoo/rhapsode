@@ -123,7 +123,7 @@ class QuickReadTests(unittest.TestCase):
     """B8: quick read ran synchronous SQLite on the event loop, with no size limit."""
 
     def test_quick_read_is_not_a_coroutine(self) -> None:
-        from murmur import system_api
+        from murmur import speech_api as system_api
 
         self.assertFalse(asyncio.iscoroutinefunction(system_api.quick_read))
 
@@ -135,7 +135,7 @@ class QuickReadTests(unittest.TestCase):
              mock.patch.object(store, "create_doc") as create:
             client = TestClient(server.app, client=("127.0.0.1", 50000),
                                 base_url="http://127.0.0.1:8765")
-            from murmur import system_api
+            from murmur import speech_api as system_api
             body = b"x" * (system_api.QUICK_READ_MAX_BYTES + 1)
             response = client.post("/api/quick-read", content=body,
                                    headers={"Content-Type": "text/plain"})

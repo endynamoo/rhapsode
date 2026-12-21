@@ -102,7 +102,7 @@ class CheckUrlTest(unittest.TestCase):
 
 class RouteTest(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(server.app)
+        self.client = TestClient(server.app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1:8765")
         self.saved: dict = {}
         getter = mock.patch.object(store, "get_settings",
                                    side_effect=lambda: {**store.DEFAULT_SETTINGS, **self.saved})
@@ -114,12 +114,12 @@ class RouteTest(unittest.TestCase):
         self.addCleanup(setter.stop)
 
     def test_status_route_answers(self):
-        with TestClient(server.app) as client:
+        with TestClient(server.app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1:8765") as client:
             status = client.get("/api/translate").json()
         self.assertIn("available", status)
 
     def test_connecting_a_broken_address_is_refused_and_not_saved(self):
-        with TestClient(server.app) as client:
+        with TestClient(server.app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1:8765") as client:
             before = self.saved.get("translateUrl")
             response = client.post("/api/translate", json={"url": "http://127.0.0.1:9999/v1"})
             self.assertEqual(response.status_code, 400)
@@ -144,7 +144,7 @@ class RouteTest(unittest.TestCase):
 
 
 def ClientIfy():
-    return TestClient(server.app)
+    return TestClient(server.app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1:8765")
 
 
 if __name__ == "__main__":

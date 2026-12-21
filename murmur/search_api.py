@@ -8,10 +8,10 @@ background.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from . import search, semantic, store
+from . import deps, search, semantic, store
 
 router = APIRouter()
 
@@ -69,7 +69,8 @@ def rebuild_index(payload: IndexIn | None = None) -> dict:
     return {"started": True, "status": search.status()}
 
 
-@router.post("/api/search/model", status_code=202)
+@router.post("/api/search/model", status_code=202,
+             dependencies=[Depends(deps.require_local)])
 def download_model(payload: ModelIn | None = None) -> dict:
     """Download the optional embedding model (~23 MB) in the background.
 

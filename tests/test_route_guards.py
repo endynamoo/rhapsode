@@ -13,7 +13,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from murmur import config, engine as engine_mod, engine_api, film, library_api, server, store
+from murmur import config, engine as engine_mod, engine_api, export_api, film, library_api, server, store
 
 from test_import_flow import temp_home
 
@@ -166,7 +166,7 @@ class ExportPruneTests(unittest.TestCase):
             fresh.write_bytes(b"x")
             eight_days = time.time() - 8 * 86400
             os.utime(old, (eight_days, eight_days))
-            self.assertEqual(1, server._prune_exports())
+            self.assertEqual(1, export_api._prune_exports())
             self.assertFalse(old.exists())
             self.assertTrue(fresh.exists())
 

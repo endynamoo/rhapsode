@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from murmur import imaging, search, semantic, server
+from murmur import export_api, imaging, search, semantic, server
 
 
 class ExportJobTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class ExportJobTests(unittest.TestCase):
         server.JOBS["t1"] = {"id": "t1", "state": "queued", "cancelled": True}
         with mock.patch.object(server.engine, "synthesize",
                                side_effect=AssertionError("synthesised after cancel")):
-            server._export_worker("t1", {"units": ["One.", "Two."], "title": "B"}, "af_heart")
+            export_api._export_worker("t1", {"units": ["One.", "Two."], "title": "B"}, "af_heart")
         self.assertEqual("cancelled", server.JOBS["t1"]["state"])
 
     def test_status_is_a_copy_of_the_live_job(self) -> None:

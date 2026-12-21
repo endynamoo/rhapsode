@@ -12,6 +12,11 @@ phrased for a user, not for a diff reader.
 
 ### Security
 
+- **A device using the remote-access link can read, listen and change reading settings,
+  but cannot install or reconfigure anything.** Downloads (voice, translation model,
+  stills engine, ffmpeg, search model), connecting a translation server, restarting the
+  engine and switching remote access itself are now refused unless they come from this
+  computer.
 - **Every download is checked against a pinned checksum before it is used.** The
   translation engine for macOS and Linux, the Kokoro voice, the search model and the
   face and pose detectors were checked by size at most, and some were fetched from a

@@ -375,7 +375,7 @@ class HybridTests(unittest.TestCase):
 
 class ApiTests(unittest.TestCase):
     def _client(self) -> TestClient:
-        return TestClient(server.app)
+        return TestClient(server.app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1:8765")
 
     def test_a_missing_query_is_a_bad_request(self) -> None:
         with temp_home():

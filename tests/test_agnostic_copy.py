@@ -14,6 +14,8 @@ SHARED_SOURCES = (
     "murmur/netinfo.py",
     "murmur/server.py",
     "murmur/system_api.py",
+    "murmur/models_api.py",
+    "murmur/speech_api.py",
     "murmur/desktop.py",
     "murmur/__main__.py",
     "web/views/settings.js",
