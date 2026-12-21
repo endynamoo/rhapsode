@@ -91,3 +91,19 @@ def access_urls(port: int, token: str | None = None) -> list[dict]:
         urls.append({"label": "Local network", "url": f"http://{ip}:{port}/{suffix}"})
 
     return urls
+
+
+def announce_lines(port: int) -> list[str]:
+    """What startup prints about remote access: the addresses, never the token.
+
+    Windowed builds send stdout to app.log, and readers attach that file to bug
+    reports, so the token itself stays in Settings and the private token file.
+    """
+    lines = [
+        f"  {item['label']}: {item['url']}"
+        for item in access_urls(port)
+        if item["label"] != LOCAL_LABEL
+    ]
+    if lines:
+        lines.append("  Each address needs the access token: see Settings > Remote access.")
+    return lines

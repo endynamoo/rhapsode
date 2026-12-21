@@ -70,7 +70,9 @@ class LifespanTest(unittest.TestCase):
     def test_the_sidecar_lifespan_initialises_the_store(self):
         db = self.home / "murmur.db"
         self.assertFalse(db.exists())
-        with TestClient(engine_api.app) as client:
+        # The sidecar answers only this machine (no token), so call it as loopback.
+        with TestClient(engine_api.app, client=("127.0.0.1", 50000),
+                        base_url="http://127.0.0.1:8931") as client:
             self.assertEqual(client.get("/health").status_code, 200)
         self.assertTrue(db.exists(), "the sidecar lifespan did not run store.init()")
 

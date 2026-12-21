@@ -301,8 +301,12 @@ class HttpTranslator:
             self.url = saved
             return True
         if self.configured:
-            self.url = self.configured
-            return True
+            # Same rule as the saved setting: every sentence is POSTed here, so an
+            # environment value off this machine is ignored rather than trusted.
+            if is_loopback_url(self.configured):
+                self.url = self.configured
+                return True
+            self.last_error = "MURMUR_TRANSLATE_URL is not on this machine; ignored."
         self.url = ""
         found = _discover()
         if found is None:
