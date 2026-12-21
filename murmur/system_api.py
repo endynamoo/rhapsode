@@ -105,13 +105,15 @@ def connect_translation(payload: TranslateIn) -> dict:
     """
     url = (payload.url or "").strip()
     if not url:
-        store.set_settings({"translateUrl": ""})
+        store.set_settings({"translateUrl": "", "translateModel": ""})
         translate.reset_discovery()
         return translate.translator.status(probe=True)
     checked = translate.check_url(url)
     if not checked["ok"]:
         raise HTTPException(status_code=400, detail=checked["reason"])
-    store.set_settings({"translateUrl": checked["url"]})
+    # The model is saved with the URL: Ollama refuses an unknown model name, and the
+    # default "local-model" is only a placeholder llama-server happens to accept.
+    store.set_settings({"translateUrl": checked["url"], "translateModel": checked["model"]})
     translate.reset_discovery()
     status = translate.translator.status(probe=True)
     status["connected"] = {"url": checked["url"], "model": checked["model"]}

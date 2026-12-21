@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import config, language, localmt, proc, store
+from .llm import openai_compat
 
 
 class TranslateUnavailable(Exception):
@@ -62,36 +63,62 @@ def _saved_url() -> str:
     return saved if saved and is_loopback_url(saved) else ""
 
 
+def _saved_model(url: str) -> str:
+    """The model saved with the connected server, or the first one it offers now."""
+    try:
+        saved = str(store.get_settings().get("translateModel") or "").strip()
+    except Exception:  # pragma: no cover - a store that is not open yet
+        saved = ""
+    if saved:
+        return saved
+    # Saved before the model was stored with the URL: ask the server, once per URL,
+    # not once per sentence.
+    if url not in _asked_models:
+        models = openai_compat.list_models(url, timeout=1.0)
+        if models is None:
+            return ""  # nothing answered; ask again next time
+        _asked_models[url] = models[0] if models else ""
+    return _asked_models[url]
+
+
+_asked_models: dict[str, str] = {}
+
+
+def resolve_endpoint() -> openai_compat.Endpoint | None:
+    """The model server this app should talk to now (loopback only).
+
+    Order: the bundled server when it is running, then whatever translation resolves
+    (saved setting, environment, port scan). The Librarian's LocalProvider uses this,
+    so the reader configures one server for both.
+    """
+    try:
+        local_url = localmt.endpoint() if localmt.running() else ""
+    except Exception:  # noqa: BLE001 - a supervisor that is not up is "no server"
+        local_url = ""
+    if local_url:
+        return openai_compat.Endpoint(openai_compat.base_url(local_url),
+                                      config.TRANSLATE_MODEL, True)
+    return translator.http.resolve()
+
+
 def reset_discovery() -> None:
     """Forget what the port scan found (a server was just started, stopped or chosen)."""
     global _discovery
     _discovery = None
+    _asked_models.clear()
 
 
 def probe_ports(timeout: float = 0.6) -> list[dict]:
     """Every usual local port, and what answered. No cache: this is an explicit question."""
     found: list[dict] = []
-    try:
-        import httpx
-
-        with httpx.Client(timeout=timeout) as client:
-            for port in LOCAL_PORTS:
-                base = f"http://127.0.0.1:{port}/v1"
-                try:
-                    response = client.get(f"{base}/models")
-                except Exception:
-                    continue
-                if response.status_code != 200:
-                    continue
-                try:
-                    models = response.json().get("data") or []
-                except Exception:
-                    models = []
-                model = str(models[0].get("id", "")) if models else ""
-                found.append({"url": base, "model": model, "port": port,
-                              "models": [str(m.get("id", "")) for m in models][:6]})
-    except Exception:  # pragma: no cover - httpx missing
-        return []
+    bases = {port: f"http://127.0.0.1:{port}/v1" for port in LOCAL_PORTS}
+    answers = openai_compat.scan(list(bases.values()), timeout=timeout)
+    for port, base in bases.items():
+        models = answers.get(base)
+        if models is None:
+            continue
+        found.append({"url": base, "model": models[0] if models else "", "port": port,
+                      "models": models[:6]})
     return found
 
 
@@ -147,27 +174,14 @@ def _discover() -> tuple[str, str] | None:
         return _discovery[1]
 
     found: tuple[str, str] | None = None
-    try:
-        import httpx
-
-        with httpx.Client(timeout=0.3) as client:
-            for port in LOCAL_PORTS:
-                base = f"http://127.0.0.1:{port}/v1"
-                try:
-                    response = client.get(f"{base}/models")
-                except Exception:
-                    continue
-                if response.status_code != 200:
-                    continue
-                try:
-                    models = response.json().get("data") or []
-                except Exception:
-                    models = []
-                model = str(models[0].get("id")) if models and isinstance(models[0], dict) else "local-model"
-                found = (f"{base}/chat/completions", model)
-                break
-    except Exception:
-        found = None
+    bases = [f"http://127.0.0.1:{port}/v1" for port in LOCAL_PORTS]
+    answers = openai_compat.scan(bases, timeout=0.3)
+    for base in bases:  # the usual port order still decides between two servers
+        models = answers.get(base)
+        if models is None:
+            continue
+        found = (f"{base}/chat/completions", models[0] if models else "local-model")
+        break
 
     _discovery = (now, found)
     return found
@@ -300,9 +314,15 @@ class HttpTranslator:
         # a saved endpoint must not replace it.
         self.bound = bound
 
-    def _resolve(self) -> bool:
+    def _lookup(self) -> tuple[str, str] | None:
+        """(url, model) for this call, computed without touching `self`.
+
+        The translator is a shared singleton. The old resolver set `self.url = ""` and
+        then probed ports for up to a second and a half; a translate() on another thread
+        read the empty URL in that window and POSTed to a relative path.
+        """
         if self.bound:
-            return bool(self.url)
+            return (self.url, self.model) if self.url else None
         # Recompute rather than cache: the reader can connect or change a server while the
         # app is running, and a stale URL meant "available" for one that had gone away.
         # Order: what the reader connected, then the environment (a script's choice), then
@@ -310,18 +330,28 @@ class HttpTranslator:
         # MURMUR_TRANSLATE_URL left in a shell.
         saved = _saved_url()
         if saved:
-            self.url = saved
-            return True
+            return saved, _saved_model(saved) or self.model
         if self.configured:
             # Same rule as the saved setting: every sentence is POSTed here, so an
             # environment value off this machine is ignored rather than trusted.
             if is_loopback_url(self.configured):
-                self.url = self.configured
-                return True
+                return self.configured, self.model
             self.last_error = "MURMUR_TRANSLATE_URL is not on this machine; ignored."
-        self.url = ""
-        found = _discover()
+        return _discover()
+
+    def resolve(self) -> openai_compat.Endpoint | None:
+        """The endpoint to use now, or None. Pure: two threads can call it at once."""
+        found = self._lookup()
         if found is None:
+            return None
+        url, model = found
+        return openai_compat.Endpoint(openai_compat.base_url(url), model, self.local)
+
+    def _resolve(self) -> bool:
+        """Resolve and remember the answer for status(); a single assignment, never cleared."""
+        found = self._lookup()
+        if found is None:
+            self.url = ""
             return False
         self.url, self.model = found
         return True
@@ -329,7 +359,7 @@ class HttpTranslator:
     def available(self) -> bool:
         return self._resolve()
 
-    def _payload(self, text: str, target: str, source: str) -> dict:
+    def _payload(self, text: str, target: str, source: str, model: str | None = None) -> dict:
         language = LANGUAGE_NAMES.get(target, target)
         instructions = (
             f"Translate the text the user sends into {language}. "
@@ -339,7 +369,7 @@ class HttpTranslator:
         if source and source not in {"auto", target}:
             instructions += f" The text is in {LANGUAGE_NAMES.get(source, source)}."
         payload = {
-            "model": self.model,
+            "model": model or self.model,
             "temperature": 0,
             "stream": False,
             # A cap is not optional. At temperature 0 an unstable decode repeats the same
@@ -366,30 +396,25 @@ class HttpTranslator:
         are POSTable: POSTing the bare base answers 404 from every OpenAI-compatible
         server, which is what a connected server did before this existed.
         """
-        url = self.url.rstrip("/")
-        if url.endswith(("/chat/completions", "/completions")):
-            return url
-        return f"{url}/chat/completions"
+        return openai_compat.chat_url(self.url)
 
     def translate(self, text: str, target: str, source: str = "auto") -> dict:
-        if not self._resolve():
+        endpoint = self.resolve()
+        if endpoint is None:
             raise TranslateUnavailable(
                 "No local translation server is running. Set MURMUR_TRANSLATE_URL, "
                 "or start one (llama-server, LM Studio, Ollama)."
             )
         try:
-            import httpx
-
-            with httpx.Client(timeout=90.0) as client:
-                response = client.post(self._endpoint(), json=self._payload(text, target, source))
-            if response.status_code >= 400:
-                detail = response.text.strip()[:200]
-                raise TranslateError(f"Translation server said {response.status_code}: {detail}")
-            data = response.json()
+            data = openai_compat.chat(endpoint.base,
+                                      self._payload(text, target, source, endpoint.model))
             translated = str(data["choices"][0]["message"]["content"] or "").strip()
-        except TranslateError:
-            raise
-        except Exception as exc:
+        except openai_compat.TransportError as exc:
+            self.last_error = str(exc)
+            if exc.status is not None:
+                raise TranslateError(str(exc).replace("The model server", "Translation server", 1)) from exc
+            raise TranslateError(f"Translation failed: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - a reply that is not chat-shaped
             self.last_error = str(exc)
             raise TranslateError(f"Translation failed: {exc}") from exc
 
@@ -556,10 +581,11 @@ class TranslatorChain:
         local = localmt.status()
         saved = _saved_url()
         target = self.http.url if backend == self.http.name else saved
-        servers = probe_ports() if probe else [
-            {"url": item, "model": model}
-            for item, model in ([_discover()] if _discover() else [])
-        ]
+        if probe:
+            servers = probe_ports()
+        else:
+            discovered = _discover()  # once: it was called twice per status
+            servers = [{"url": discovered[0], "model": discovered[1]}] if discovered else []
         # A saved endpoint is a promise; check it now rather than at the first foreign
         # sentence, because that is the whole point of asking before it is needed.
         if backend == self.http.name and target:
@@ -620,14 +646,16 @@ class TranslatorChain:
         chosen = self._pick(target)
         if chosen is None:
             raise TranslateUnavailable(self._refusal(target))
+        # Every result names the backend that actually produced it: the speech cache
+        # keys on it, and a fallback must not be filed under the backend that failed.
         try:
-            return chosen.translate(text, target, source)
+            return {**chosen.translate(text, target, source), "backend": chosen.name}
         except TranslateUnavailable:
             raise
         except Exception as exc:  # noqa: BLE001 - try the next backend before failing
             if chosen is self.local and self.http.available():
                 self.local.last_error = str(exc)
-                return self.http.translate(text, target, source)
+                return {**self.http.translate(text, target, source), "backend": self.http.name}
             if isinstance(exc, TranslateError):
                 raise
             # Anything else (the on-device server would not start, a socket error) is

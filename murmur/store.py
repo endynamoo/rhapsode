@@ -69,6 +69,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # The endpoint the reader connected, if any. Empty means "use MURMUR_TRANSLATE_URL if
     # it is set, otherwise whatever is listening locally".
     "translateUrl": "",
+    "translateModel": "",
     # Which on-device translation model was chosen ("7b" or "1.5b"); None means the
     # default in localmt.DEFAULT_VARIANT.
     "translateVariant": "7b",

@@ -71,6 +71,11 @@ def prepare(text: str, voice: str, enabled: bool = True) -> dict:
 
     result["source"] = output.get("source", "") or result["source"]
     if output.get("translated") and output.get("text"):
+        # File it under the backend that answered (a fallback differs from the one
+        # predicted above), so a failing engine's slot is never filled by another's.
+        actual = output.get("backend") or ""
+        if actual:
+            key = _cache_key(actual, result["target"], text)
         store.translation_put(key, result["source"], result["target"], text, output["text"])
         result["text"] = output["text"]
         result["translated"] = True
