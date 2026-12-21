@@ -21,7 +21,9 @@ _ABBREV = {
     "sat", "sun", "dept", "univ", "assn", "bros", "mfg", "dist", "div",
 }
 
-_END_RE = re.compile(r"[.!?…]+[\"'\u201d\u2019\)\]]*(?=\s|$)")
+# Sentence ends: Latin, plus the Arabic question mark and full stop (؟ ۔) and the
+# Devanagari danda (। ॥).
+_END_RE = re.compile(r"[.!?…\u061f\u06d4\u0964\u0965]+[\"'\u201d\u2019\)\]]*(?=\s|$)")
 _CJK_END_RE = re.compile(r"[。！？]+[\u300d\u300f\u300b\u3009\uff09]*")
 _NEWLINE_RE = re.compile(r"\n+")
 
@@ -119,9 +121,16 @@ def _split_long(sentence: str, limit: int = 380) -> list[str]:
     return _split_long(sentence[:cut].strip(), limit) + _split_long(sentence[cut:].strip(), limit)
 
 
-def split_units(text: str, limit: int = 380) -> list[str]:
-    """Split into speech units: whole sentences, merging tiny fragments."""
-    text = clean_markdown(normalize(text))
+def split_units(text: str, limit: int = 380, *, markdown: bool = False) -> list[str]:
+    """Split into speech units: whole sentences, merging tiny fragments.
+
+    `markdown` strips formatting marks (`**`, links, list markers, stray tags). Only
+    markdown and pasted text ask for it: on a PDF or EPUB the same rules deleted real
+    text such as "<b and c>" or a leading "1.".
+    """
+    text = normalize(text)
+    if markdown:
+        text = clean_markdown(text)
     if not text:
         return []
 
@@ -165,7 +174,8 @@ def split_units(text: str, limit: int = 380) -> list[str]:
     final: list[str] = []
     for unit in units:
         final.extend(_split_long(unit, limit))
-    return [u for u in final if re.search(r"[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]", u)]
+    # Readable means a letter or digit in any script, not only Latin and CJK.
+    return [u for u in final if any(ch.isalnum() for ch in u)]
 
 
 _WORD_RE = re.compile(r"\S+\s*")
@@ -317,4 +327,5 @@ def align_words(
 
 
 def word_count(text: str) -> int:
-    return len(re.findall(r"[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]+", text))
+    # Runs of letters or digits in any script (Cyrillic, Greek, Arabic, Hangul...).
+    return len(re.findall(r"[^\W_]+", text))

@@ -471,6 +471,9 @@ def _rtf_to_text(data: bytes) -> str:
         lambda m: bytes([int(m.group(1), 16)]).decode("cp1252", "replace"), text
     )
     text = _RTF_UNICODE.sub(lambda m: chr(int(m.group(1)) % 0x10000), text)
+    # Characters past U+FFFF arrive as two escapes (a UTF-16 surrogate pair). Join the
+    # pairs; drop any half left alone, which cannot be stored or encoded.
+    text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace").replace("\ufffd", "")
     for name, replacement in (
         ("\\par", "\n"), ("\\line", "\n"), ("\\tab", "\t"),
         ("\\emdash", "—"), ("\\endash", "–"), ("\\lquote", "‘"),

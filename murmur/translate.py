@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import config, localmt, proc, store
+from . import config, language, localmt, proc, store
 
 
 class TranslateUnavailable(Exception):
@@ -24,16 +24,8 @@ class TranslateError(Exception):
 
 
 # Names for the languages the voice catalogue offers, for prompt writing.
-LANGUAGE_NAMES = {
-    "en": "English",
-    "es": "Spanish",
-    "fr": "French",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "hi": "Hindi",
-    "ja": "Japanese",
-    "zh": "Mandarin Chinese",
-}
+# One table of language names for the whole app (it was duplicated here).
+LANGUAGE_NAMES = language.NAMES
 
 # Ports where a local OpenAI-compatible server usually listens on this kind of
 # machine: llama-server, vLLM, LM Studio, Ollama.
@@ -263,6 +255,26 @@ class Translator:
             }
 
 
+_WRAPPERS = (('"', '"'), ("“", "”"), ("«", "»"), ("「", "」"), ("『", "』"), ("'", "'"))
+
+
+def _unwrap(translated: str, source: str) -> str:
+    """Remove quotes a model wrapped its whole answer in, and nothing else.
+
+    Stripping every quote character from both ends broke dialogue: "“Oui,” dit-il."
+    lost its opening quote. A pair is removed only when it encloses the whole answer
+    and the source sentence did not itself start with a quote.
+    """
+    out = translated.strip()
+    src = source.strip()
+    for left, right in _WRAPPERS:
+        if (len(out) > 1 and out.startswith(left) and out.endswith(right)
+                and not src[:1] in {q for pair in _WRAPPERS for q in pair}
+                and left not in out[1:-1] and right not in out[1:-1]):
+            return out[1:-1].strip()
+    return out
+
+
 class HttpTranslator:
     """Translate through an OpenAI-compatible endpoint on this machine.
 
@@ -381,7 +393,7 @@ class HttpTranslator:
             self.last_error = str(exc)
             raise TranslateError(f"Translation failed: {exc}") from exc
 
-        translated = translated.strip().strip('"').strip("“”").strip()
+        translated = _unwrap(translated, text)
         if not translated:
             raise TranslateError("The translation server returned nothing.")
         return {

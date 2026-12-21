@@ -294,6 +294,11 @@ def get_doc(doc_id: str) -> dict | None:
     return _row_to_doc(row) if row else None
 
 
+#: Text that reaches create_doc without units is pasted or quick-read text, which
+#: comes from notes and chat apps: its markdown marks would otherwise be read aloud.
+_PASTED_IS_MARKDOWN = True
+
+
 def create_doc(
     title: str,
     body: str,
@@ -306,7 +311,7 @@ def create_doc(
     toc: list[dict] | None = None,
     chapter_files: list[str] | None = None,
 ) -> dict:
-    units = units if units is not None else textmod.split_units(body)
+    units = units if units is not None else textmod.split_units(body, markdown=_PASTED_IS_MARKDOWN)
     if not units:
         raise ValueError("Nothing readable was found in that document.")
     if unit_pages is None or len(unit_pages) != len(units):
