@@ -12,21 +12,30 @@ is CPU work: the boxes cost milliseconds, the GPU is for painting.
 from __future__ import annotations
 
 import threading
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, download
 
 FACES_MODEL = "yunet.onnx"
 PERSON_MODEL = "rtmdet-n-person.onnx"
 POSE_MODEL = "rtmpose-m.onnx"
 
+# Pinned to fixed commits of third-party repositories, and checked by SHA-256 before
+# onnxruntime ever loads them.
 MODEL_URLS = {
-    FACES_MODEL: "https://huggingface.co/bukuroo/YuNet-ONNX/resolve/main/yunet.onnx",
-    PERSON_MODEL: "https://huggingface.co/bukuroo/RTMDet-ONNX/resolve/main/rtmdet-n-person.onnx",
-    POSE_MODEL: "https://huggingface.co/bukuroo/RTMPose-ONNX/resolve/main/rtmpose-m.onnx",
+    FACES_MODEL: "https://huggingface.co/bukuroo/YuNet-ONNX/resolve/"
+                 "cc03ce6103f571464119cec6eda306ed04b020a6/yunet.onnx",
+    PERSON_MODEL: "https://huggingface.co/bukuroo/RTMDet-ONNX/resolve/"
+                  "0aad4e073d3734576910b25ed7cbe81eb830e58c/rtmdet-n-person.onnx",
+    POSE_MODEL: "https://huggingface.co/bukuroo/RTMPose-ONNX/resolve/"
+                "17b0269964906abde92830696d3040d41fa4c67f/rtmpose-m.onnx",
+}
+MODEL_SHA256 = {
+    FACES_MODEL: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    PERSON_MODEL: "02c067786c150044fea7ede0e802dd18a1114ee7d776a3125d2d2989b846eb26",
+    POSE_MODEL: "8ed9cd4724582d00e7978c297472365946277185ecc448d4ad47f4f376ae3208",
 }
 
 # mmdet's preprocessing: BGR, ImageNet means in BGR order, no rescale.
@@ -47,6 +56,7 @@ KEYPOINTS = (
 _lock = threading.Lock()
 _sessions: dict[str, object] = {}
 _download_failed = False
+_fetch_lock = threading.Lock()
 
 
 class DetectorUnavailable(Exception):
@@ -74,14 +84,11 @@ def _fetch(name: str) -> Path:
         raise DetectorUnavailable(
             f"{name} is missing and could not be downloaded — polish needs it."
         )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".part")
     try:
-        urllib.request.urlretrieve(url, tmp)
-        tmp.replace(path)
+        # Timeout, .part file, pinned SHA-256 and an https-only redirect policy.
+        download.fetch(url, path, sha256=MODEL_SHA256[name], timeout=60)
     except Exception as exc:  # noqa: BLE001 - surfaced as an app-level error
         _download_failed = True
-        tmp.unlink(missing_ok=True)
         raise DetectorUnavailable(
             f"could not download {name} ({exc}); connect once so polish can fetch it"
         ) from exc
@@ -97,8 +104,15 @@ def _session(name: str):
     with _lock:
         if name in _sessions:
             return _sessions[name]
+    # Download outside the lock: a slow first fetch must not block every other
+    # detector call. A second caller racing here re-checks the file before fetching.
+    with _fetch_lock:  # one download at a time, so two callers never share a .part
+        model = _fetch(name)
+    with _lock:
+        if name in _sessions:
+            return _sessions[name]
         session = ort.InferenceSession(
-            str(_fetch(name)), providers=["CPUExecutionProvider"]
+            str(model), providers=["CPUExecutionProvider"]
         )
         _sessions[name] = session
         return session

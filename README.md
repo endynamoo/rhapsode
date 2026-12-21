@@ -316,11 +316,11 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 **Security**
 
+- **Every download is checked against a pinned checksum before it is used.** The translation engine for macOS and Linux, the Kokoro voice, the search model and the face and pose detectors were checked by size at most, and some were fetched from a moving branch. Each is now pinned to a fixed version and refused unless its SHA-256 matches, and a redirect that would drop from https to plain http is refused.
 - **The remote-access token is no longer written to the log.** With remote access on, the addresses printed at startup carried the token, and the installed app writes that output to `app.log`, the file people attach to bug reports. The addresses are printed without it; the token stays in Settings and the private token file.
 - **A translation server set through `MURMUR_TRANSLATE_URL` must be on this machine,** like one saved in Settings. An address elsewhere is now ignored instead of receiving the book.
 - **The engine sidecar answers only this machine.** It has no token of its own, so started by hand on a wider address it now refuses every other device.
 - **A remote token set in `MURMUR_TOKEN` must be at least 16 characters,** and a new token file is private from the moment it is created.
-- **Markup inside an EPUB is never served as a live page.** The route that hands a chapter its images and stylesheets also served the book's own `.xhtml` files as they were, on the app's address, so a script in a book opened in its own tab could read the library and the settings. Book markup now comes back as plain text, and every file from inside a book carries a policy that forbids script and network access.
 
 ### 0.3.6-beta - 2026-11-26
 
@@ -328,7 +328,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 191 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 194 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
 

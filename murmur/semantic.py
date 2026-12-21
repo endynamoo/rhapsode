@@ -22,12 +22,11 @@ import re
 import threading
 import time
 import unicodedata
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, download
 
 MODEL_ID = "Xenova/all-MiniLM-L6-v2"
 MODEL_NAME = "all-MiniLM-L6-v2"
@@ -36,12 +35,16 @@ DIM = 384
 MAX_TOKENS = 256
 BATCH = 32
 
-_BASE_URL = f"https://huggingface.co/{MODEL_ID}/resolve/main"
-# Local file name -> (remote path, expected bytes). The expected size is only
-# used to report download progress; a different size does not abort the fetch.
+#: A fixed commit, not `main`: the repository can change, the pinned files cannot.
+REVISION = "751bff37182d3f1213fa05d7196b954e230abad9"
+_BASE_URL = f"https://huggingface.co/{MODEL_ID}/resolve/{REVISION}"
+# Local file name -> (remote path, expected bytes, SHA-256). The size drives the
+# progress bar; the checksum decides whether the file is used at all.
 FILES = {
-    "model.onnx": ("onnx/model_quantized.onnx", 22_972_370),
-    "tokenizer.json": ("tokenizer.json", 711_661),
+    "model.onnx": ("onnx/model_quantized.onnx", 22_972_370,
+                   "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"),
+    "tokenizer.json": ("tokenizer.json", 711_661,
+                       "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
 }
 META_FILE = "model.json"
 
@@ -110,7 +113,7 @@ def status() -> dict:
             "dim": DIM,
             "path": str(folder()),
             "bytes": total,
-            "expectedBytes": sum(size for _, size in FILES.values()),
+            "expectedBytes": sum(size for _, size, _ in FILES.values()),
             "progress": 1.0 if present else round(float(_download["progress"]), 3),
             "error": _download["error"] or _load_error,
         }
@@ -143,39 +146,24 @@ def _download_files() -> None:
     """
     paths = _file_paths()
     base = folder()
-    expected = sum(size for _, size in FILES.values())
+    expected = sum(size for _, size, _ in FILES.values())
     done = 0
     try:
         base.mkdir(parents=True, exist_ok=True)
-        for name, (remote, size) in FILES.items():
+        for name, (remote, size, sha) in FILES.items():
             target = paths[name]
             if target.is_file() and target.stat().st_size > 0:
                 done += target.stat().st_size
                 continue
-            url = f"{_BASE_URL}/{remote}"
-            part = target.with_name(target.name + ".part")
-            request = urllib.request.Request(url, headers={"User-Agent": "Rhapsode-search"})
-            written = 0
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 (fixed host)
-                with part.open("wb") as handle:
-                    while True:
-                        block = response.read(256 * 1024)
-                        if not block:
-                            break
-                        handle.write(block)
-                        written += len(block)
-                        with _lock:
-                            _download["progress"] = min(0.99, (done + written) / expected)
-                declared = int(response.headers.get("Content-Length") or 0)
-            if written == 0:
-                raise OSError(f"{remote} came back empty")
-            if declared and written != declared:
-                # A connection that closes early ends the read with no error; published,
-                # the short file counted as "present" and could never be repaired.
-                part.unlink(missing_ok=True)
-                raise OSError(f"{remote} was cut off ({written} of {declared} bytes); try again")
-            part.replace(target)
-            done += written
+
+            def progress(downloaded: int, _total: int, _speed: float, _done=done) -> None:
+                with _lock:
+                    _download["progress"] = min(0.99, (_done + downloaded) / expected)
+
+            # The shared fetch writes a .part, checks the pinned SHA-256 and renames it
+            # into place, so a short or substituted file is refused, never published.
+            download.fetch(f"{_BASE_URL}/{remote}", target, progress=progress, sha256=sha)
+            done += target.stat().st_size
         (base / META_FILE).write_text(
             json.dumps(
                 {
@@ -183,7 +171,7 @@ def _download_files() -> None:
                     "file": "model.onnx",
                     "format": "onnx int8 (onnxruntime, CPU)",
                     "license": MODEL_LICENSE,
-                    "files": [remote for remote, _ in FILES.values()],
+                    "files": [remote for remote, _, _ in FILES.values()],
                     "url": _BASE_URL,
                     "downloaded": time.time(),
                 },

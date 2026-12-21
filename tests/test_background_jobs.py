@@ -50,8 +50,8 @@ class SemanticDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
             with mock.patch.object(semantic, "folder", return_value=base), \
-                 mock.patch.object(semantic.urllib.request, "urlopen",
-                                   side_effect=lambda *_a, **_k: FakeResponse(b"x" * 100, 5000)):
+                 mock.patch("murmur.download._open",
+                            side_effect=lambda *_a, **_k: FakeResponse(b"x" * 100, 5000)):
                 semantic._download_files()
                 self.assertFalse(semantic.files_present())
             self.assertFalse((base / "model.onnx").exists(), "a short model was published")

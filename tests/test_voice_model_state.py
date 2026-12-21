@@ -63,7 +63,7 @@ class BootstrappedStateTests(unittest.TestCase):
             voices = models / "voices-v1.0.bin"
             model.write_bytes(b"\0" * 4)
             voices.write_bytes(b"\0" * 2)
-            def fake_download(url, dest, label, minimum):
+            def fake_download(url, dest, label, minimum, sha256):
                 dest.write_bytes(b"\0" * (minimum + 1))
 
             with mock.patch.object(config, "MODEL_PATH", model), \

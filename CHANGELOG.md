@@ -12,6 +12,11 @@ phrased for a user, not for a diff reader.
 
 ### Security
 
+- **Every download is checked against a pinned checksum before it is used.** The
+  translation engine for macOS and Linux, the Kokoro voice, the search model and the
+  face and pose detectors were checked by size at most, and some were fetched from a
+  moving branch. Each is now pinned to a fixed version and refused unless its SHA-256
+  matches, and a redirect that would drop from https to plain http is refused.
 - **The remote-access token is no longer written to the log.** With remote access on, the
   addresses printed at startup carried the token, and the installed app writes that output
   to `app.log`, the file people attach to bug reports. The addresses are printed without
@@ -46,6 +51,10 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **The translation engine downloads on 64-bit ARM Linux.** It pointed at an archive
+  name llama.cpp does not publish; it now fetches the Ubuntu ARM build.
+- **A face-detector download no longer blocks other detection,** and a stalled one
+  times out instead of hanging.
 - **A quick read from the clipboard reaches open tabs at once,** instead of sometimes
   waiting for the next 20-second keep-alive, and saving it no longer pauses audio that is
   playing. Text over 5 MB is refused with a clear message.

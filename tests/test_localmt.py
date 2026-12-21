@@ -23,10 +23,9 @@ class PlatformTests(unittest.TestCase):
                 self.assertTrue(url.startswith("https://github.com/ggml-org/llama.cpp/"))
                 self.assertIn(localmt.TAG, url)
                 self.assertGreater(floor, 1_000_000)
-                if key == "win32-x86_64":
-                    self.assertEqual(64, len(sha), "the archive this box fetched is pinned")
-                else:
-                    self.assertEqual("", sha, "a checksum we could not compute is not invented")
+                # Every archive is pinned: the SHA-256 is the `digest` GitHub publishes
+                # for the release asset (it matched the hash this box computed for Windows).
+                self.assertEqual(64, len(sha), "the runtime archive is pinned")
 
     def test_this_machine_maps_to_a_known_key(self) -> None:
         self.assertIn(localmt.platform_key(), localmt.ASSETS)

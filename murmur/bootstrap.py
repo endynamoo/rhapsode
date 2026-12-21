@@ -35,7 +35,7 @@ def _write(text: str) -> None:
     sys.stdout.flush()
 
 
-def _download(url: str, dest: Path, label: str, minimum: int) -> None:
+def _download(url: str, dest: Path, label: str, minimum: int, sha256: str) -> None:
     problem = config.weight_problem(dest, minimum)
     if problem is None:
         _emit(f"  ✓ {label} ({dest.stat().st_size / 1e6:.0f} MB)")
@@ -66,7 +66,7 @@ def _download(url: str, dest: Path, label: str, minimum: int) -> None:
     # Shared with the on-device translator: write a .part, rename it into place, and
     # give the socket a timeout - urlretrieve had none, so a stalled connection held
     # the first-run screen open forever with no error and no way to retry.
-    download.fetch(url, dest, progress=progress)
+    download.fetch(url, dest, progress=progress, sha256=sha256)
     _STATE["progress"] = {"label": label, "downloaded": dest.stat().st_size,
                           "total": dest.stat().st_size, "percent": 100.0,
                           "mbPerSecond": 0.0}
@@ -94,10 +94,12 @@ def download_weights() -> None:
         _download(
             config.MODEL_URLS["kokoro-v1.0.onnx"], config.MODEL_PATH,
             "Kokoro-82M model", config.MODEL_MIN_BYTES,
+            config.MODEL_SHA256["kokoro-v1.0.onnx"],
         )
         _download(
             config.MODEL_URLS["voices-v1.0.bin"], config.VOICES_PATH,
             "Voice styles", config.VOICES_MIN_BYTES,
+            config.MODEL_SHA256["voices-v1.0.bin"],
         )
         remaining = config.voice_model_problem()
         if remaining:

@@ -34,22 +34,28 @@ from . import config, download, proc, store
 
 TAG = "b12676"
 _RELEASES = f"https://github.com/ggml-org/llama.cpp/releases/download/{TAG}"
-_HF = "https://huggingface.co/{repo}/resolve/main/{name}"
+_HF = "https://huggingface.co/{repo}/resolve/{revision}/{name}"
 _LICENSE = "LICENSE"
 
 #: Where the runtime and the weights live, under the data directory.
 RUNTIME_ROOT_NAME = "localmt"
 
 #: Every platform llama.cpp publishes a CPU build for, with the archive's size floor
-#: and (where this machine could compute it) its checksum. Non-Windows archives are
-#: checked by size only: no box here to hash them, and a truncated tar fails to extract.
+#: and its SHA-256, copied from the `digest` GitHub publishes for each release asset.
+#: The archive is unpacked and `llama-server` from it is executed, so nothing runs
+#: unless the checksum matches.
 ASSETS = {
     "win32-x86_64": (f"{_RELEASES}/llama-{TAG}-bin-win-cpu-x64.zip", 24_000_000,
                      "fdf78a3924fe92ccfb24af58544a6dccbc1feeb0587e77fca9ec3bef6737086c"),
-    "darwin-arm64": (f"{_RELEASES}/llama-{TAG}-bin-macos-arm64.tar.gz", 15_000_000, ""),
-    "darwin-x86_64": (f"{_RELEASES}/llama-{TAG}-bin-macos-x64.tar.gz", 11_000_000, ""),
-    "linux-x86_64": (f"{_RELEASES}/llama-{TAG}-bin-ubuntu-x64.tar.gz", 22_000_000, ""),
-    "linux-aarch64": (f"{_RELEASES}/llama-{TAG}-bin-linux-arm64.tar.gz", 23_000_000, ""),
+    "darwin-arm64": (f"{_RELEASES}/llama-{TAG}-bin-macos-arm64.tar.gz", 15_000_000,
+                     "a222d1ba06a3f0215fa7d22f372af6ba74c5b4cfca5f6b2aa6974c7b63017b59"),
+    "darwin-x86_64": (f"{_RELEASES}/llama-{TAG}-bin-macos-x64.tar.gz", 11_000_000,
+                      "10f36c786606e874f7440a87b48716dbd19f4bc6670e7dcd005e43c61977e6ef"),
+    "linux-x86_64": (f"{_RELEASES}/llama-{TAG}-bin-ubuntu-x64.tar.gz", 22_000_000,
+                     "c65369a8574d096d90c593fef0e77a1ba2abfdfa7e7e9426bbf8939781ef8a07"),
+    # Published as "ubuntu-arm64"; "linux-arm64" exists only as a Snapdragon build.
+    "linux-aarch64": (f"{_RELEASES}/llama-{TAG}-bin-ubuntu-arm64.tar.gz", 17_000_000,
+                      "05707ec03e09e83a4e5bde447adf7e59280035eeeced28dbe167e716bd432f04"),
 }
 
 #: The weights a reader can fetch. Sizes and checksums are the files this release
@@ -62,6 +68,8 @@ VARIANTS: dict[str, dict] = {
     "7b": {
         "label": "7B",
         "repo": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+        "revision": "bb5d59e06d9551d752d08b292a50eb208b07ab1f",
+        "licence_sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
         "note": "correct for Spanish, French, Japanese and Chinese; about 2 s a sentence",
         "languages": ["en", "es", "fr", "it", "pt", "ja", "zh"],
         "files": [
@@ -74,6 +82,8 @@ VARIANTS: dict[str, dict] = {
     "1.5b": {
         "label": "1.5B",
         "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+        "revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+        "licence_sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
         "note": "a third of the download and twice as fast; weaker in French and Japanese",
         "languages": ["en", "es", "fr", "it", "pt", "ja", "zh"],
         "files": [
@@ -239,7 +249,7 @@ def _fetch_runtime(name: str) -> None:
     def progress(downloaded: int, total: int, speed: float) -> None:
         _report("the translation engine", size, downloaded, total or 0, speed, name)
 
-    download.fetch(url, archive, progress=progress, sha256=sha or None)
+    download.fetch(url, archive, progress=progress, sha256=sha)
     if archive.stat().st_size < floor:
         archive.unlink(missing_ok=True)
         raise RuntimeError("the translation engine download was truncated; try again")
@@ -271,13 +281,16 @@ def _fetch_weights(name: str) -> None:
                      _file=file_name, _size=size) -> None:
             _report(_file, _size, downloaded, total or 0, speed, name)
 
-        download.fetch(_HF.format(repo=spec["repo"], name=file_name), path,
+        download.fetch(_HF.format(repo=spec["repo"], revision=spec["revision"],
+                                  name=file_name), path,
                        progress=progress, sha256=sha)
     if not licence.is_file():
         # Apache-2.0 section 4 wants the licence carried with the work; it sits next to
         # the weights so a reader can find who wrote them and under what terms.
         try:
-            download.fetch(_HF.format(repo=spec["repo"], name=_LICENSE), licence)
+            download.fetch(_HF.format(repo=spec["repo"], revision=spec["revision"],
+                                      name=_LICENSE), licence,
+                           sha256=spec["licence_sha256"])
         except Exception:  # noqa: BLE001 - a missing licence must not block the download
             pass
 
