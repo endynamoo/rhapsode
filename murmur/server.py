@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import access, config, netinfo, proc, search, speak, store
+from . import access, config, jobs, netinfo, proc, search, speak, store
 from .engine import engine, prune_cache
 from .film_api import router as film_router
 from .library_api import router as library_router
@@ -210,9 +210,11 @@ def start_export(doc_id: str, payload: dict | None = None) -> dict:
     voice = (payload or {}).get("voice") or doc.get("voice") or DEFAULT_VOICE
     job_id = uuid.uuid4().hex[:12]
     ext = "mp3" if config.find_tool("ffmpeg") else "wav"
+    jobs.prune(JOBS)
     JOBS[job_id] = {
         "id": job_id,
         "state": "queued",
+        "created": time.time(),
         "done": 0,
         "total": len(doc["units"]),
         "title": doc["title"],

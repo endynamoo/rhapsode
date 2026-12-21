@@ -60,13 +60,13 @@ def watch_parent() -> bool:
         return False
     if parent_is_gone(expected):
         # The app went away between fork and this line: nothing is waiting for us.
-        os._exit(0)
+        _exit_now()
 
     def watch() -> None:
         while True:
             time.sleep(PARENT_POLL_SECONDS)
             if parent_is_gone(expected):
-                os._exit(0)
+                _exit_now()
 
     threading.Thread(target=watch, name="parent-watch", daemon=True).start()
     return True
@@ -443,10 +443,28 @@ def generate(
     )
 
 
+def _pid_alive_posix(pid: int) -> bool:
+    """POSIX liveness probe. Never call this on Windows: there os.kill(pid, 0) does not
+    probe, it terminates the process."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # alive, owned by someone else
+    except OSError:
+        return False
+    return True
+
+
 def _parent_alive(pid: int) -> bool:
     """True while the process that spawned us is still there."""
     if pid <= 0:
         return False
+    if os.name != "nt":
+        # ctypes.windll does not exist here; the old code fell into its except branch
+        # and answered True for every pid, so a stale lock blocked painting for good.
+        return _pid_alive_posix(pid)
     try:
         import ctypes
 
@@ -472,9 +490,30 @@ def _watch_parent(parent: int) -> None:
         while True:
             time.sleep(5.0)
             if not _parent_alive(parent):
-                os._exit(0)
+                _exit_now()
 
     threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+
+
+_LOCK: Path | None = None
+
+
+def _release_lock() -> None:
+    global _LOCK
+    if _LOCK is not None:
+        try:
+            _LOCK.unlink()
+        except OSError:
+            pass
+        _LOCK = None
+
+
+def _exit_now() -> None:
+    """os._exit skips `finally` blocks, so the lock is removed first: a lock left by a
+    painter that exited with its app made the next session report "another painter
+    is running"."""
+    _release_lock()
+    os._exit(0)
 
 
 def _claim_lock() -> Path | None:
@@ -498,6 +537,8 @@ def _claim_lock() -> Path | None:
                 }), flush=True)
                 return None
         lock.write_text(f"{os.getpid()} {os.getppid()}", "utf-8")
+        global _LOCK
+        _LOCK = lock
         return lock
     except OSError:
         return None

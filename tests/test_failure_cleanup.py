@@ -17,7 +17,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from murmur import config, film, library_api, server
+from murmur import config, film, imaging, library_api, server
 
 from test_import_flow import temp_home
 
@@ -48,11 +48,11 @@ class RegenerateKeepsTheStillTests(unittest.TestCase):
     def test_a_successful_repaint_leaves_no_backup(self) -> None:
         def paint(*_args, **_kwargs):
             self.assertFalse(self.still.exists(), "the painter must see no still to skip")
-            self.still.write_bytes(b"new")
+            self.still.write_bytes(b"new" * imaging.MIN_STILL_BYTES)
 
         with mock.patch.object(film, "ensure_scene_image", side_effect=paint):
             film.regenerate_scene({"id": "abc"}, 0, 0)
-        self.assertEqual(b"new", self.still.read_bytes())
+        self.assertEqual(b"new" * imaging.MIN_STILL_BYTES, self.still.read_bytes())
         self.assertFalse(self.still.with_name(self.still.name + ".bak").exists())
 
     def test_the_route_says_why_instead_of_a_bare_500(self) -> None:

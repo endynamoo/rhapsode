@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (activity as activity_state, config, engine, imaging, ocr, polish,
+from . import (activity as activity_state, config, engine, imaging, jobs, ocr, polish,
                power, proc, prompts, speak, store)
 
 activity = activity_state.activity
@@ -94,7 +94,6 @@ class Scene:
 
 _PLANS: dict[tuple[str, int, str], list[Scene]] = {}
 _PLAN_LOCK = threading.Lock()
-_JOB_LOCK = threading.Lock()
 JOBS: dict[str, dict] = {}
 _FILM_QUEUE: queue.Queue = queue.Queue()
 _FILM_WORKER_LOCK = threading.Lock()
@@ -911,12 +910,38 @@ def _has_gutter(path: Path) -> bool:
         return False
 
 
+_scene_locks: dict[str, threading.Lock] = {}
+_scene_locks_guard = threading.Lock()
+
+
+def _scene_lock(path: Path) -> threading.Lock:
+    with _scene_locks_guard:
+        return _scene_locks.setdefault(str(path), threading.Lock())
+
+
 def ensure_scene_image(doc: dict, chapter: int, scene: Scene,
                        before_path: Path | None = None,
                        prev_text: str = "", next_text: str = "",
                        anchor: bool = False,
                        prompt_override: str | None = None,
                        seed: int | None = None) -> Path:
+    """Paint one scene's still unless it is already final.
+
+    One paint per scene at a time: the painter thread, the film worker and a
+    regenerate request could all reach the same path, and each paid for a full GPU
+    paint. The second caller waits, then finds the still done (the check repeats
+    inside the lock).
+    """
+    model, _, _ = film_model()
+    path = scene_image_path(doc["id"], chapter, scene.index, model)
+    with _scene_lock(path):
+        return _paint_scene(doc, chapter, scene, before_path, prev_text, next_text,
+                            anchor, prompt_override, seed)
+
+
+def _paint_scene(doc: dict, chapter: int, scene: Scene,
+                 before_path: Path | None, prev_text: str, next_text: str,
+                 anchor: bool, prompt_override: str | None, seed: int | None) -> Path:
     model, width, height = film_model()
     path = scene_image_path(doc["id"], chapter, scene.index, model)
     # A still that is already on disk is done. The cleanup below runs at paint
@@ -962,12 +987,12 @@ def ensure_scene_image(doc: dict, chapter: int, scene: Scene,
                 doc, scene, chapter, close=shot == "close-up",
             )
 
-    def generate(text: str, use: int) -> str:
+    def generate(text: str, use: int, force: bool = False) -> str:
         painted = imaging.image_gen.generate(
             text, path, use, width, height,
             init_image=reference if not sheet else None, strength=strength, model=model,
             reference_image=sheet,
-            label=f"Painting scene {scene.index + 1}",
+            label=f"Painting scene {scene.index + 1}", force=force,
         )
         _finish_still(path)
         return painted
@@ -981,7 +1006,7 @@ def ensure_scene_image(doc: dict, chapter: int, scene: Scene,
         generate(
             "ONE single continuous full-bleed manga illustration, one moment, one "
             "camera angle, no split panels, no comic page. " + prompt,
-            use_seed + 501,
+            use_seed + 501, force=True,
         )
     if _has_gutter(path) or _has_lettering(path):
         activity.phase("cleanup", "Cleaning up borders and lettering")
@@ -1121,6 +1146,15 @@ def regenerate_scene(doc: dict, chapter: int, index: int, mode: str = "whole",
             error=str(exc).strip()[:300] or exc.__class__.__name__,
         )
         raise
+    # ensure_scene_image can return without raising and without a real still (it fell
+    # back to a placeholder, or the engine answered with no image). Deleting the backup
+    # then lost the reader's picture; keep it unless a real still replaced it.
+    if not still_ready(path):
+        if had_still and backup.exists():
+            os.replace(backup, path)
+        activity.finish("failed", f"Scene {scene.index + 1} could not be repainted",
+                        error="the painter returned no image")
+        raise RuntimeError(f"Scene {scene.index + 1} came back without a new image")
     backup.unlink(missing_ok=True)
     return path
 
@@ -1439,15 +1473,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         spoken = entry.get("spoken") or ""
         karaoke = []
         if words:
+            # \k durations are centiseconds and play back to back from the line's start,
+            # so they must add up to the line: a silent lead-in before the first word,
+            # each word until the next one starts, and the time of a token that has
+            # nothing to show kept as an empty segment rather than dropped.
+            lead = max(0, int(round(words[0]["start"] * 100)))
+            if lead:
+                karaoke.append(f"{{\\k{lead}}}")
+            used = lead
             for i, word in enumerate(words):
                 word_end = words[i + 1]["start"] if i + 1 < len(words) else entry["duration"]
                 centis = max(1, int(round((word_end - word["start"]) * 100)))
+                used += centis
                 token = _ass_escape(word["text"].strip())
-                if not token:
-                    continue
-                karaoke.append(f"{{\\k{centis}}}{token} ")
-            used = sum(int(round((words[i + 1]["start"] if i + 1 < len(words) else entry["duration"]) - w["start"]))
-                       for i, w in enumerate(words))
+                karaoke.append(f"{{\\k{centis}}}{token} " if token else f"{{\\k{centis}}}")
             remainder = int(round(entry["duration"] * 100)) - used
             if remainder > 0:
                 karaoke.append(f"{{\\k{remainder}}}")
@@ -1534,10 +1573,34 @@ def _narrate(doc: dict, chapter: int, voice: str, job: dict | None = None) -> tu
 
 # ── video ───────────────────────────────────────────────────────────────────
 
-def _run(command: list[str]) -> None:
-    result = proc.run(command, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError((result.stderr or result.stdout or "ffmpeg failed")[-1500:])
+#: Longest any one ffmpeg run may take. A chapter encode is minutes; a hung one held
+#: the single film worker forever, and every later job stayed "queued".
+FFMPEG_TIMEOUT = 3600.0
+
+
+def _run(command: list[str], *, job: dict | None = None, cwd: Path | None = None,
+         timeout: float = FFMPEG_TIMEOUT) -> None:
+    """Run ffmpeg, stopping it when the job is cancelled or the time runs out.
+
+    `proc.spawn` ties the child to this process, so an encode cannot outlive the app.
+    """
+    child = proc.spawn(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       stdin=subprocess.DEVNULL, text=True, errors="replace",
+                       cwd=str(cwd) if cwd else None)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            out, err = child.communicate(timeout=1.0)
+            break
+        except subprocess.TimeoutExpired:
+            cancelled = job is not None and job.get("cancelled")
+            if cancelled or time.monotonic() > deadline:
+                child.kill()
+                child.communicate()
+                raise RuntimeError("cancelled" if cancelled else
+                                   f"ffmpeg did not finish in {int(timeout)} s")
+    if child.returncode != 0:
+        raise RuntimeError((err or out or "ffmpeg failed")[-1500:])
 
 
 _ASS_SUPPORT: bool | None = None
@@ -1687,8 +1750,10 @@ def _compose(doc_id: str, chapter: int, scenes: list[Scene], timeline: list[dict
     if burn_subs:
         ass_path = work / "subtitles.ass"
         write_ass(ass_path, timeline)
-        escaped = str(ass_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-        filters.append(f"{label}subtitles=filename='{escaped}'[vout]")
+        # ffmpeg runs in `work`, so the filter names the file relatively: a data path
+        # with an apostrophe (C:\\Users\\O'Brien) cannot be escaped inside the quoted
+        # filter value, and broke the burn-in.
+        filters.append(f"{label}subtitles=filename=subtitles.ass[vout]")
     else:
         srt_path = work / "subtitles.srt"
         write_srt(srt_path, timeline)
@@ -1728,7 +1793,7 @@ def _compose(doc_id: str, chapter: int, scenes: list[Scene], timeline: list[dict
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(output),
     ]
-    _run(command)
+    _run(command, job=job, cwd=work)
 
     for clip in clips:
         clip.unlink(missing_ok=True)
@@ -1950,6 +2015,7 @@ def start_job(doc: dict, chapter: int, voice: str, auto: bool = False) -> dict:
         "auto": bool(auto),
         "autoEpoch": auto_epoch,
     }
+    jobs.prune(JOBS)
     JOBS[job_id] = job
     _ensure_film_worker()
     _FILM_QUEUE.put((doc, chapter, voice, job_id))

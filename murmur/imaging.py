@@ -131,6 +131,20 @@ def _painter_command(python: Path, script: Path, *args: str) -> list[str]:
     return [str(python), "-I", str(script), *args]
 
 
+def painter_env() -> dict:
+    """The environment every painter process starts with (resident, one-shot, CLI)."""
+    env = dict(os.environ)
+    env.setdefault("HF_HOME", str(config.HOME / "models" / "hf"))
+    # Xet's chunked transfer stalled at zero bytes on Windows with no error and no
+    # timeout, leaving the card on "Painting" forever. The classic HTTP path finishes.
+    env.setdefault("HF_HUB_DISABLE_XET", "1")
+    env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    # The painter writes its one-per-machine lock under MURMUR_HOME. Unset, it fell
+    # back to the user's home folder instead of the app's data folder.
+    env.setdefault("MURMUR_HOME", str(config.HOME))
+    return env
+
+
 class FluxWorker:
     """A resident `fluxgen --serve` painter: one model load per app session.
 
@@ -154,13 +168,7 @@ class FluxWorker:
         atexit.register(self.stop)
 
     def _env(self) -> dict:
-        env = dict(os.environ)
-        env.setdefault("HF_HOME", str(config.HOME / "models" / "hf"))
-        # Xet's chunked transfer stalled at zero bytes on Windows with no error and no
-        # timeout, leaving the card on "Painting" forever. The classic HTTP path finishes.
-        env.setdefault("HF_HUB_DISABLE_XET", "1")
-        env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-        return env
+        return painter_env()
 
     @property
     def alive(self) -> bool:
@@ -449,10 +457,7 @@ class FluxPythonBackend(ImageBackend):
 
     def _run_once(self, script: Path, job: dict) -> None:
         """Slow path: a fresh interpreter, used when the resident painter fails."""
-        env = dict(os.environ)
-        env.setdefault("HF_HOME", str(config.HOME / "models" / "hf"))
-        env.setdefault("HF_HUB_DISABLE_XET", "1")
-        env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+        env = painter_env()
         command = [
             *_painter_command(self.python, script),
             "--prompt", job["prompt"],
@@ -663,10 +668,7 @@ class FluxKleinBackend(ImageBackend):
 
     @staticmethod
     def _run(cmd: list[str], out_path: Path) -> None:
-        env = dict(os.environ)
-        env.setdefault("HF_HOME", str(config.HOME / "models" / "hf"))
-        env.setdefault("HF_HUB_DISABLE_XET", "1")
-        env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+        env = painter_env()
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.unlink(missing_ok=True)
         result = proc.run(
@@ -780,9 +782,12 @@ class FilmImages:
                  init_image: Path | None = None, strength: float = 0.5,
                  model: str | None = None,
                  reference_image: Path | None = None,
-                 label: str = "") -> str:
+                 label: str = "", force: bool = False) -> str:
         marker = out_path.with_suffix(out_path.suffix + ".placeholder")
-        cached = out_path.exists() and out_path.stat().st_size >= MIN_STILL_BYTES
+        # `force` repaints over an existing still (the gutter retry): without it the
+        # retry found the first attempt on disk, answered "cached" and never painted.
+        cached = (not force and out_path.exists()
+                  and out_path.stat().st_size >= MIN_STILL_BYTES)
         with self._lock:
             backend = self.backend(model)
             # A placeholder is not a still: once a real engine exists, repaint it.

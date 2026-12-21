@@ -16,7 +16,7 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import __version__, access, film, ocr, store
+from . import __version__, access, film, jobs, ocr, store
 from .backends import detect
 from .engine import cache_stats, engine
 from .film_api import router as film_router
@@ -67,7 +67,7 @@ def _health() -> dict:
         "ocrBackend": ocr.backend_name(),
         "platform": detect.snapshot(),
         "cache": cache_stats(),
-        "films": len(film.JOBS),
+        "films": jobs.active(film.JOBS),
     }
 
 
