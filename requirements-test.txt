@@ -11,7 +11,7 @@ python-docx>=1.2.0
 trafilatura>=2.0
 beautifulsoup4>=4.12
 pillow>=13.0.0
-numpy>=2.0
+numpy>=2.5.5
 # tests/test_synth_temp.py writes through the real temp name, so the writer must be present.
 soundfile>=0.12
 # The Librarian (optional at runtime) is tested on every PR.
