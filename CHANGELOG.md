@@ -56,6 +56,9 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Quitting while a sentence is being spoken no longer raises an error,** a failed audio
+  write no longer leaves temporary files behind, and the voice download screen can no
+  longer freeze when the voice is already installed.
 - **Stills keep painting on Linux and macOS after the app was closed mid-paint.** The
   painter's lock was never cleared there, so the next session reported "another painter
   is running" for good. It is also kept in the app's data folder, not your home folder.

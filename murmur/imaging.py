@@ -832,20 +832,3 @@ class FilmImages:
 
 image_gen = FilmImages()
 
-
-def _match_color(image, reference, amount: float = 0.4):
-    """Pull the palette of a new frame toward the previous one."""
-    import numpy as np
-    from PIL import Image
-
-    reference = reference.convert("RGB").resize(image.size)
-    a = np.asarray(image.convert("RGB"), dtype=np.float32)
-    b = np.asarray(reference, dtype=np.float32)
-    original = a.copy()
-    for channel in range(3):
-        a_mean, a_std = a[..., channel].mean(), a[..., channel].std() + 1e-6
-        b_mean, b_std = b[..., channel].mean(), b[..., channel].std() + 1e-6
-        a[..., channel] = (a[..., channel] - a_mean) * (b_std / a_std) + b_mean
-    blended = (a * amount + original * (1 - amount)).clip(0, 255).astype(np.uint8)
-    return Image.fromarray(blended)
-

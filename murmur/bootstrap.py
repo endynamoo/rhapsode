@@ -77,12 +77,13 @@ def _download(url: str, dest: Path, label: str, minimum: int, sha256: str) -> No
 # in, and the percentage. Everything else in this dict is state, not progress.
 _STATE = {"running": False, "done": False, "error": None, "size": 0,
           "progress": None}
-_STATE_LOCK = threading.Lock()
+_STATE_LOCK = threading.RLock()  # state() is called while start_download holds it
 
 
 def state() -> dict:
     """What the on-demand download is doing, for /api/health and the Settings row."""
-    return dict(_STATE)
+    with _STATE_LOCK:
+        return dict(_STATE)
 
 
 def download_weights() -> None:
@@ -125,9 +126,11 @@ def start_download() -> dict:
             # may be offline. The CLI setup does this; a packaged app never runs that CLI, so
             # the app does it here, once, behind the same progress the voice download shows.
             fetch_language_data()
-            _STATE.update(running=False, done=True, error=None, progress=None)
+            with _STATE_LOCK:
+                _STATE.update(running=False, done=True, error=None, progress=None)
         except Exception as exc:  # pragma: no cover - network failures
-            _STATE.update(running=False, done=False, error=str(exc), progress=None)
+            with _STATE_LOCK:
+                _STATE.update(running=False, done=False, error=str(exc), progress=None)
 
     threading.Thread(target=_run, name="kokoro-download", daemon=True).start()
     return state()

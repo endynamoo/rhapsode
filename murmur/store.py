@@ -146,11 +146,11 @@ def close() -> None:
 
 @contextmanager
 def _db() -> Iterator[sqlite3.Connection]:
-    """One short-lived connection per operation.
+    """The shared connection, held under the lock, committed on success.
 
-    `with sqlite3.connect(...)` only commits — it never closes — so every call
-    used to leak a handle. On Windows that keeps murmur.db locked and WAL files
-    open long after the request that needed them.
+    Every operation uses the one process-wide connection from `_conn()` (opening one
+    per call cost a handle setup on every translation lookup). Read-only work that
+    must not wait on this lock, such as agent tools, uses `reader()` instead.
     """
     conn = _conn()
     with _conn_lock:
@@ -158,7 +158,8 @@ def _db() -> Iterator[sqlite3.Connection]:
             yield conn
 
 
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".heic", ".heif"}
+# One list of importable image types, shared with the importer.
+from .extract import IMAGE_SUFFIXES  # noqa: E402
 BROWSER_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 
@@ -381,8 +382,11 @@ def update_doc(doc_id: str, **fields: Any) -> dict | None:
     }}
     if not allowed:
         return get_doc(doc_id)
-    if "units" in allowed and isinstance(allowed["units"], list):
-        allowed["units"] = json.dumps(allowed["units"], ensure_ascii=False)
+    # Every JSON column is stored as text; a list passed for unit_pages, toc or
+    # chapter_files used to fail at bind time.
+    for column in ("units", "unit_pages", "toc", "chapter_files"):
+        if column in allowed and isinstance(allowed[column], (list, dict)):
+            allowed[column] = json.dumps(allowed[column], ensure_ascii=False)
     # Only a text change moves the content stamp; a new position or voice must
     # not look like an edit to the search index.
     if "content_updated" not in allowed and ("body" in allowed or "units" in allowed):
