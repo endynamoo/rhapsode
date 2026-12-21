@@ -35,6 +35,8 @@ export function createSettingsView(deps) {
     $('#setRemote').setAttribute('aria-checked', String(!!s.remoteAccess));
     $('#setTranslate').setAttribute('aria-checked', String(s.translateToVoice !== false));
     $('#setHighlightWords').setAttribute('aria-checked', String(s.highlightWords !== false));
+    const librarian = $('#setLibrarian');
+    if (librarian) librarian.setAttribute('aria-checked', String(s.librarianEnabled === true));
     $('#setPolish').setAttribute('aria-checked', String(s.polishStills !== false));
     $('#setWarmStills').setAttribute('aria-checked', String(s.warmStills !== false));
     $('#setPolishFaces').setAttribute('aria-checked', String(s.polishFaces === true));

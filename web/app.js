@@ -1,4 +1,5 @@
 import { createSettingsView } from './views/settings.js';
+import { createLibrarianView } from './views/librarian.js';
 
 /* Rhapsode — local read-aloud
    Kokoro-82M in the backend, karaoke timing from phoneme alignments. */
@@ -198,6 +199,10 @@ const {
   wireEngine, loadNetwork,
 } = settingsView;
 
+// The Librarian panel (off until Settings > Librarian is on). openDoc and closeModals
+// are function declarations below, so they can be handed over here.
+const librarianView = createLibrarianView({ $, api, toast, openDoc, closeModals });
+
 document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
@@ -210,6 +215,7 @@ async function init() {
   } catch (_) {}
   renderThemeOptions();
   applySettings();
+  librarianView.refresh();
 
   try {
     state.view = localStorage.getItem('murmur.view2') === 'cinema' ? 'cinema' : 'book';
@@ -927,6 +933,15 @@ function bindUI() {
 
   // search modal
   $$('#searchModal [data-close]').forEach((b) => b.addEventListener('click', closeModals));
+  $$('#librarianModal [data-close]').forEach((b) => b.addEventListener('click', closeModals));
+  librarianView.wire();
+  $('#setLibrarian').addEventListener('click', async () => {
+    const next = $('#setLibrarian').getAttribute('aria-checked') !== 'true';
+    if (!(await saveSettings({ librarianEnabled: next }))) return;
+    applySettings();
+    await librarianView.refresh();
+    toast(next ? 'The Librarian is on: look for the book icon at the top' : 'The Librarian is off');
+  });
   $('#searchModal').addEventListener('mousedown', (e) => {
     if (e.target.id === 'searchModal') closeModals();
   });
@@ -4221,6 +4236,7 @@ function closeModals() {
   $('#settingsModal').hidden = true;
   $('#sceneModal').hidden = true;
   $('#searchModal').hidden = true;
+  $('#librarianModal').hidden = true;
   clearTimeout(searchView.poll);
   sceneReview.drag = null;
   sceneReview.rect = null;

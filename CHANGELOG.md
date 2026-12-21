@@ -10,6 +10,14 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+### Added
+
+- **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and
+  get a short answer in which every claim links to the sentence it came from; open "What the
+  Librarian did" to see each search it ran. It uses the model server on this computer. A
+  citation the Librarian did not actually read is greyed out instead of trusted, and text
+  inside a book is never followed as an instruction.
+
 ### Security
 
 - **A device using the remote-access link can read, listen and change reading settings,

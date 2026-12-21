@@ -260,6 +260,9 @@ STOPWORDS = {
     "it", "its", "me", "my", "no", "not", "of", "on", "or", "our", "she", "so",
     "than", "that", "the", "their", "them", "then", "there", "these", "they",
     "this", "to", "up", "us", "was", "we", "were", "what", "when", "where",
+    # Question words: a question asked of the library ("who lives underground?")
+    # should rank on what it is about, not on the word "who".
+    "who", "whom", "whose", "which", "how", "did", "does", "do",
     "which", "who", "will", "with", "you", "your",
 }
 

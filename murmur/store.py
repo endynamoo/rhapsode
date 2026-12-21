@@ -83,6 +83,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # switch exists because some readers find any movement in the text
     # distracting, and Manga never highlights anyway (there is nothing to follow).
     "highlightWords": True,
+    # The Librarian panel (docs/LIBRARIAN.md) ships off until the reader turns it on.
+    "librarianEnabled": False,
     "filmQuality": "high",
     "polishStills": True,
     # Face repair is a separate switch because it can redraw a face into someone

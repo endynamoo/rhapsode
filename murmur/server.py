@@ -18,6 +18,7 @@ from . import access, config, export_api, netinfo, search, store
 from .engine import engine, prune_cache
 from .film_api import router as film_router
 from .library_api import router as library_router
+from .librarian_api import router as librarian_router
 from .models_api import router as models_router
 from .search_api import router as search_router
 from .speech_api import router as speech_router
@@ -59,6 +60,7 @@ app.include_router(system_router)
 app.include_router(models_router)
 app.include_router(speech_router)
 app.include_router(export_api.router)
+app.include_router(librarian_router)
 app.include_router(library_router)
 
 # Network exposure. Loopback requests (the desktop window, Quick Read) are always
