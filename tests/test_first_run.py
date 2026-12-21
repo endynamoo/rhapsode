@@ -1,6 +1,7 @@
 """Tests for the first-run gate: the server half, and the window half in a real browser."""
 from __future__ import annotations
 
+import hashlib
 import unittest
 from unittest import mock
 
@@ -51,7 +52,7 @@ class ProgressTest(unittest.TestCase):
 
         class FakeResponse:
             # urlopen is read in chunks now (with a timeout), instead of urlretrieve.
-            headers = {"content-length": "40"}
+            headers = {"content-length": "30"}
 
             def __init__(self) -> None:
                 self.chunks = [b"x" * 10, b"x" * 10, b"x" * 10, b""]
@@ -67,11 +68,11 @@ class ProgressTest(unittest.TestCase):
             def __exit__(self, *exc) -> bool:
                 return False
 
-        with mock.patch("urllib.request.urlopen", return_value=FakeResponse()), \
+        with mock.patch("murmur.download._open", return_value=FakeResponse()), \
                 mock.patch.object(config, "weight_problem", return_value="missing"), \
                 mock.patch.object(config, "MODEL_MIN_BYTES", 1):
             bootstrap._download("https://example.invalid/x", __import__("pathlib").Path(
-                self._tmpfile()), "Test", 1)
+                self._tmpfile()), "Test", 1, hashlib.sha256(b"x" * 30).hexdigest())
         self.assertTrue(seen)
         # The first read happens before any progress exists; the shape the UI reads is
         # whatever the download reported from the first chunk on.

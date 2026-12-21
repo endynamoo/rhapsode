@@ -31,9 +31,10 @@ class FetchTests(unittest.TestCase):
         seen: list[int] = []
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / "file.bin"
-            with mock.patch("urllib.request.urlopen",
+            with mock.patch("murmur.download._open",
                             return_value=FakeResponse(b"x" * 600_000)):
                 download.fetch("https://example.invalid/x", dest,
+                               sha256=hashlib.sha256(b"x" * 600_000).hexdigest(),
                                progress=lambda d, t, s: seen.append(d))
             self.assertEqual(600_000, dest.stat().st_size)
             self.assertFalse(dest.with_suffix(".bin.part").exists())
@@ -44,7 +45,7 @@ class FetchTests(unittest.TestCase):
         wrong = hashlib.sha256(b"not this").hexdigest()
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / "weights.gguf"
-            with mock.patch("urllib.request.urlopen", return_value=FakeResponse(b"y" * 1000)):
+            with mock.patch("murmur.download._open", return_value=FakeResponse(b"y" * 1000)):
                 with self.assertRaises(download.DownloadError) as caught:
                     download.fetch("https://example.invalid/x", dest, sha256=wrong)
             self.assertIn("checksum", str(caught.exception))
@@ -56,24 +57,24 @@ class FetchTests(unittest.TestCase):
         digest = hashlib.sha256(body).hexdigest()
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / "weights.gguf"
-            with mock.patch("urllib.request.urlopen", return_value=FakeResponse(body)):
+            with mock.patch("murmur.download._open", return_value=FakeResponse(body)):
                 download.fetch("https://example.invalid/x", dest, sha256=digest.upper())
             self.assertEqual(500, dest.stat().st_size)
 
     def test_an_empty_answer_is_an_error_not_an_empty_file(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / "file.bin"
-            with mock.patch("urllib.request.urlopen", return_value=FakeResponse(b"")):
+            with mock.patch("murmur.download._open", return_value=FakeResponse(b"")):
                 with self.assertRaises(download.DownloadError):
-                    download.fetch("https://example.invalid/x", dest)
+                    download.fetch("https://example.invalid/x", dest, sha256="0" * 64)
             self.assertFalse(dest.exists())
 
     def test_a_transport_failure_leaves_nothing_behind(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder) / "file.bin"
-            with mock.patch("urllib.request.urlopen", side_effect=OSError("refused")):
+            with mock.patch("murmur.download._open", side_effect=OSError("refused")):
                 with self.assertRaises(download.DownloadError):
-                    download.fetch("https://example.invalid/x", dest)
+                    download.fetch("https://example.invalid/x", dest, sha256="0" * 64)
             self.assertFalse(dest.exists())
             self.assertFalse(dest.with_suffix(".bin.part").exists())
 
