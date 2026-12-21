@@ -12,6 +12,7 @@ and reports state. It is Windows-only (PowerShell + `Scripts\\python.exe`); macO
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -86,6 +87,9 @@ def needed() -> bool:
     dev-machine assumption this feature exists to remove.
     """
     if not sys.platform.startswith("win"):
+        return False
+    # Like MURMUR_FIRST_RUN=0: a test server (or a kiosk) that must not offer the card.
+    if os.environ.get("MURMUR_ENGINE_SETUP") == "0":
         return False
     active = config.PROFILE or {}
     return (

@@ -99,6 +99,9 @@ class SmokeTests(unittest.TestCase):
             # This server has no voice weights, i.e. it looks like a first run. The gate is
             # tested on its own below; every other journey wants it out of the way.
             "MURMUR_FIRST_RUN": "0",
+            # A GPU machine with no stills engine would offer a third card on every page,
+            # but only on such a machine (CI has none). The card's own test fakes /api/engine.
+            "MURMUR_ENGINE_SETUP": "0",
             "MURMUR_PORT": str(cls.port),
             "MURMUR_SEMANTIC": "off",
         }
@@ -190,6 +193,13 @@ class SmokeTests(unittest.TestCase):
     def open_app(self) -> None:
         self.page.goto(self.base + "/", wait_until="load")
         self.page.wait_for_selector(".lib-item, .lib-empty, .empty-title")
+        # The first-run cards open only after server probes return. Wait (briefly) for that
+        # decision, so a card cannot open after it has been dismissed.
+        try:
+            self.page.wait_for_selector("html[data-cards-decided='1']", state="attached",
+                                        timeout=5000)
+        except Exception:
+            pass  # the voice step before it is still running: nothing to race yet
         # The first-run overlays are part of the product, but a journey that is about the
         # library must not be blocked by one. They appeared on Linux CI but not on the
         # developer's machine, which turned every click into a 15-second timeout.

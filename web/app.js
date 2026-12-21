@@ -229,8 +229,14 @@ async function init() {
     .then(() => prepareTranslation())
     .then(() => {
       const box = $('#translateSetup');
-      if (!box || box.hidden) prepareEngine(true);
-    });
+      if (!box || box.hidden) return prepareEngine(true);
+      return undefined;
+    })
+    .catch(() => {})
+    // Which first-run cards open is decided once the translation and stills checks have
+    // answered. UI tests wait for this before dismissing them, instead of racing the
+    // server probes that decide them.
+    .finally(() => { document.documentElement.dataset.cardsDecided = '1'; });
 
   const raw = decodeURIComponent(location.hash.replace(/^#/, ''));
   if (raw) {
