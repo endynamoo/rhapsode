@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from murmur import store
 from murmur.librarian import agent, grounding, tools
 from murmur.llm.provider import ChatResult, ToolCall
-from tests.test_search import UNITS, make_doc, temp_home
+from tests.test_search import UNITS, make_doc, temp_home, wait_for_index
 
 from murmur import search
 
@@ -143,6 +143,49 @@ class AgentTests(unittest.TestCase):
             result = agent.ask("Loop forever?", provider)
         self.assertIsNone(provider.calls[-1]["tools"], "tools must be withdrawn at the cap")
         self.assertEqual("Out of searches.", result["answer"])
+
+
+class StillIndexingTests(unittest.TestCase):
+    """A book added a moment ago is queued, not indexed (found in an end-to-end run: the
+    Librarian said the book was not in the library)."""
+
+    def test_searching_starts_the_index_and_names_the_books_it_cannot_search_yet(self) -> None:
+        with temp_home():
+            library()
+            make_doc("The Time Machine", ["The Time Traveller found his machine was gone."])
+            first = tools.run("search_library", {"query": "machine gone"})
+            self.assertEqual(["The Time Machine"], first["stillIndexing"])
+            wait_for_index()
+            second = tools.run("search_library", {"query": "machine gone"})
+        self.assertNotIn("stillIndexing", second)
+        self.assertEqual("The Time Traveller found his machine was gone.",
+                         second["passages"][0]["text"])
+
+    def test_the_answer_says_which_books_are_not_searchable_yet(self) -> None:
+        with temp_home(), mock.patch.object(search, "start_background") as start:
+            library()
+            make_doc("The Time Machine", ["The Time Traveller found his machine was gone."])
+            provider = ScriptedProvider([
+                call("search_library", query="machine gone"),
+                ChatResult(text="The Time Machine is still being indexed; ask again in a minute."),
+            ])
+            result = agent.ask("What happened to the machine?", provider)
+        start.assert_called()
+        self.assertEqual(["The Time Machine"], result["stillIndexing"])
+        self.assertEqual(["The Time Machine"],
+                         last_tool_result(provider.calls[1]["messages"])["stillIndexing"])
+
+    def test_a_fully_indexed_library_says_nothing_about_indexing(self) -> None:
+        with temp_home():
+            library()
+            result = tools.run("search_library", {"query": "lighthouse"})
+            answer = agent.ask("Who keeps the lighthouse?", ScriptedProvider([
+                call("search_library", query="lighthouse"), ChatResult(text="The keeper.")]))
+        self.assertNotIn("stillIndexing", result)
+        self.assertNotIn("stillIndexing", answer)
+
+    def test_the_prompt_forbids_calling_an_unindexed_book_missing(self) -> None:
+        self.assertIn("never say such a book is not in the library", agent.SYSTEM)
 
 
 class NothingFoundTests(unittest.TestCase):

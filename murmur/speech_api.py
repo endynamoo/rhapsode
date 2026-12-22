@@ -128,8 +128,12 @@ broadcast = events.broadcast
 
 
 @router.get("/api/events")
-async def events():
-    """Server-sent events so an open tab can pick up quick-read requests."""
+async def event_stream():
+    """Server-sent events so an open tab can pick up quick-read requests.
+
+    Not named `events`: that would hide the `events` module this function subscribes to,
+    and every connection failed with AttributeError (found in an end-to-end run).
+    """
     queue = events.subscribe()
 
     async def stream():

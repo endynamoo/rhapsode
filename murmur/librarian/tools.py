@@ -77,6 +77,20 @@ def _int(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(high, number))
 
 
+def still_indexing() -> list[str]:
+    """Titles of books the search index has not read yet, and the index worker started.
+
+    A book is only queued when it is imported; the search panel and startup start the
+    worker. Without this a reader who adds a book and asks the Librarian at once is told
+    the book is not in the library. Asking counts as asking to search, so it starts it.
+    """
+    status = search.status()
+    if not status.get("pending"):
+        return []
+    search.start_background()
+    return [doc["title"] for doc in status.get("pendingDocs", [])][:MAX_HITS]
+
+
 def search_library(query: str, k: int = 5) -> dict:
     query = str(query or "").strip()[:MAX_QUERY_CHARS]
     if not query:
@@ -93,7 +107,11 @@ def search_library(query: str, k: int = 5) -> dict:
             "chapter": hit.get("chapterTitle") or "",
             "text": text,
         })
-    return {"query": query, "mode": result["mode"], "passages": passages, "note": DATA_NOTE}
+    found = {"query": query, "mode": result["mode"], "passages": passages, "note": DATA_NOTE}
+    pending = still_indexing()
+    if pending:
+        found["stillIndexing"] = pending
+    return found
 
 
 def read_passage(cite_id: str, before: int = 2, after: int = 2) -> dict:

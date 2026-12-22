@@ -423,6 +423,7 @@ class SmokeTests(unittest.TestCase):
             "ungrounded": ["ffffffffffff:9"],
             "steps": [{"tool": "search_library", "summary": "Searched your library for \u201cbook\u201d (1 passages)",
                        "error": None}],
+            "stillIndexing": ["<i>New Book</i>"],
         }))
         self.open_settings()
         self.page.click("#setLibrarian")
@@ -439,6 +440,10 @@ class SmokeTests(unittest.TestCase):
         self.assertTrue(chips.nth(1).is_disabled(), "an invented citation is not clickable")
         self.assertEqual(0, self.page.locator("#librarianSources b").count(),
                          "book text is shown as text, never as markup")
+        answer = self.page.text_content("#librarianAnswer") or ""
+        self.assertIn("still being indexed: <i>New Book</i>", answer,
+                      "a book added a moment ago is named, not called missing")
+        self.assertEqual(0, self.page.locator("#librarianAnswer i").count())
         chips.first.click()
         self.page.wait_for_selector("#librarianModal", state="hidden")
         self.page.wait_for_selector("#reader .unit, #reader p")

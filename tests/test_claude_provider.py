@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from murmur.llm import claude, openai_compat, provider
+from murmur.llm.openai_compat import TransportError
+from tests.test_search import temp_home
 
 HISTORY = [
     {"role": "system", "content": "You are the Librarian."},
@@ -128,6 +130,58 @@ class LocalProviderStripsNativeRepliesTests(unittest.TestCase):
                                return_value={"choices": [{"message": {"content": "ok"}}]}) as post:
             local.chat([{"role": "assistant", "content": "x", "_raw": object()}])
         self.assertNotIn("_raw", post.call_args.args[1]["messages"][0])
+
+
+
+class TimeLimitTests(unittest.TestCase):
+    """A stalled call once left the panel spinning for minutes (end-to-end run)."""
+
+    def test_the_client_gets_our_limits_not_the_sdks(self) -> None:
+        import anthropic
+
+        with mock.patch.object(anthropic, "Anthropic") as client_cls:
+            claude.ClaudeProvider(api_key="sk-ant-api03-" + "Q" * 40).client()
+            claude.ClaudeProvider().client()
+        for made in client_cls.call_args_list:
+            self.assertEqual(claude.REQUEST_TIMEOUT, made.kwargs["timeout"])
+            self.assertEqual(1, made.kwargs["max_retries"])
+        self.assertLessEqual(claude.REQUEST_TIMEOUT, 90)
+
+    def test_a_timeout_is_a_plain_message(self) -> None:
+        import anthropic
+        import httpx
+
+        client = mock.Mock()
+        client.beta.messages.create.side_effect = anthropic.APITimeoutError(
+            request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+        with self.assertRaises(TransportError) as caught:
+            claude.ClaudeProvider(client=client).chat([{"role": "user", "content": "q"}])
+        self.assertEqual(504, caught.exception.status)
+        self.assertIn("took longer than", str(caught.exception))
+
+    def test_a_question_past_its_deadline_stops_with_a_message(self) -> None:
+        from murmur.librarian import agent
+        from murmur.llm.provider import ChatResult, ToolCall
+
+        class Slow:
+            name = "slow"
+            calls = 0
+
+            def available(self):
+                return True
+
+            def chat(self, messages, tools=None, **_):
+                Slow.calls += 1
+                return ChatResult(text="", tool_calls=[ToolCall(
+                    id=f"c{Slow.calls}", name="search_library", arguments={"query": "x"})],
+                    stop_reason="tool_use")
+
+        clock = iter([0.0, 0.0, 10.0, agent.ASK_DEADLINE + 1, agent.ASK_DEADLINE + 2])
+        with temp_home(), mock.patch.object(agent, "_now", lambda: next(clock)):
+            with self.assertRaises(TransportError) as caught:
+                agent.ask("anything?", Slow())
+        self.assertEqual(504, caught.exception.status)
+        self.assertEqual(2, Slow.calls, "the third call is never made")
 
 
 if __name__ == "__main__":

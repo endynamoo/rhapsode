@@ -118,6 +118,25 @@ class EventBusTests(unittest.TestCase):
     def test_no_subscriber_means_not_delivered(self) -> None:
         self.assertFalse(events.broadcast({"type": "quick"}))
 
+    def test_the_events_endpoint_streams_a_broadcast(self) -> None:
+        """The endpoint itself, not only the bus: a function named `events` once hid the
+        module, so every tab's connection failed while the bus tests above still passed."""
+        from murmur import speech_api
+
+        async def scenario() -> list[str]:
+            route = next(r for r in speech_api.router.routes if r.path == "/api/events")
+            response = await route.endpoint()
+            body = response.body_iterator
+            first = await body.__anext__()
+            events.broadcast({"type": "quick"})
+            second = await asyncio.wait_for(body.__anext__(), timeout=2)
+            await body.aclose()
+            return [first, second]
+
+        first, second = asyncio.run(scenario())
+        self.assertEqual(": connected\n\n", first)
+        self.assertEqual('data: {"type": "quick"}\n\n', second)
+
 
 class QuickReadTests(unittest.TestCase):
     """B8: quick read ran synchronous SQLite on the event loop, with no size limit."""

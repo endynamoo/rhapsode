@@ -168,6 +168,10 @@ export function createLibrarianView(deps) {
     para.append(document.createTextNode(result.answer.slice(last)));
     answer.append(para);
 
+    if (result.stillIndexing && result.stillIndexing.length) {
+      answer.append(node('p', 'librarian-warning',
+        `Not searched yet, still being indexed: ${result.stillIndexing.join(', ')}. Ask again in a minute.`));
+    }
     if (result.ungrounded.length) {
       answer.append(node('p', 'librarian-warning',
         'Some citations do not match a passage the Librarian read; they are greyed out.'));
