@@ -453,6 +453,9 @@ def close() -> None:
             _waiting.close()
             _waiting = None
     trace.close()
+    from . import automation
+
+    automation.close()
 
 
 def checkpointer():

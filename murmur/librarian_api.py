@@ -164,6 +164,91 @@ def librarian_ask(payload: AskIn, request: Request) -> dict:
     return result
 
 
+class AutomationIn(BaseModel):
+    allowCloud: bool = False
+
+
+@router.get("/api/librarian/automation", dependencies=[Depends(deps.require_local)])
+def automation_status() -> dict:
+    from .librarian import automation
+
+    return automation.status()
+
+
+@router.post("/api/librarian/automation", dependencies=[Depends(deps.require_local)])
+def automation_create(payload: AutomationIn) -> dict:
+    """A new automation token, shown this once (only its hash is kept)."""
+    from .librarian import automation
+
+    return {"token": automation.create(payload.allowCloud), **automation.status()}
+
+
+@router.delete("/api/librarian/automation", dependencies=[Depends(deps.require_local)])
+def automation_revoke() -> dict:
+    from .librarian import automation
+
+    automation.revoke()
+    return automation.status()
+
+
+class RunIn(AskIn):
+    # A workflow that has just imported a book can wait for it to be searchable first
+    # (indexing starts at once); 0 answers straight away and names unindexed books.
+    waitForIndexSeconds: int = Field(0, ge=0, le=300)
+
+
+def _wait_for_index(seconds: int) -> None:
+    import time
+
+    from . import search
+
+    deadline = time.monotonic() + seconds
+    search.start_background()
+    while time.monotonic() < deadline:
+        status = search.status()
+        if not status.get("pending") and not status.get("indexing", {}).get("running"):
+            return
+        time.sleep(1.0)
+
+
+@router.post("/api/librarian/run", dependencies=[Depends(deps.require_local)])
+def librarian_run(payload: RunIn, request: Request) -> dict:
+    """For workflow tools on this computer (n8n): ask with the automation token.
+
+    Never writes (nobody is there to approve), and uses a cloud model only when the
+    token was created with that allowed; otherwise the local model answers. The reply
+    is the answer with its sources, without the panel's step-by-step detail.
+    """
+    from .librarian import agent, automation
+    from .llm.openai_compat import TransportError
+    from .llm.provider import LocalProvider
+
+    grant = automation.check(request.headers.get("authorization"))
+    if grant is None:
+        raise HTTPException(status_code=401, detail="A valid automation token is required "
+                            "(Settings > Librarian > Automations).")
+    _require_enabled()
+    provider = _provider(True)
+    if getattr(provider, "cloud", True) and not grant["allowCloud"]:
+        provider = LocalProvider()
+    if not provider.available():
+        raise HTTPException(status_code=503, detail="No model is ready for automations.")
+    if payload.waitForIndexSeconds:
+        _wait_for_index(payload.waitForIndexSeconds)
+    try:
+        with _paid_slot(provider):
+            result = agent.ask(payload.question, provider, writes=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except TransportError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"answer": result.get("answer", ""), "grounded": result.get("grounded", False),
+            "citations": [{"cite": c.get("cite"), "title": c.get("title"), "text": c.get("text")}
+                          for c in result.get("citations") or []],
+            "stillIndexing": result.get("stillIndexing", []), "seconds": result.get("seconds"),
+            "costUsd": result.get("costUsd"), "provider": provider.name}
+
+
 @router.get("/api/librarian/runs", dependencies=[Depends(deps.require_local)])
 def librarian_runs(limit: int = 50) -> dict:
     """Recent runs (ids, timings, tokens, estimated cost; never text) and spend totals."""

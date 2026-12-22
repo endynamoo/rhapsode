@@ -36,6 +36,7 @@ export function createLibrarianView(deps) {
     const ids = (status.providers || []).map((p) => p.id);
     select.value = ids.includes(current) ? current : (status.provider || 'local');
     renderCloud();
+    renderAutomation();
   }
 
   async function renderSpend() {
@@ -49,6 +50,50 @@ export function createLibrarianView(deps) {
       line.textContent = `This week: ${week.questions} question${week.questions === 1 ? '' : 's'}, about $${week.costUsd.toFixed(2)} (an estimate; your provider's console shows the bill).`;
       line.hidden = false;
     } catch (_) { /* another device, or nothing yet */ }
+  }
+
+  // ── Automations (n8n): a token shown once; only its hash is kept ────────────────
+  function paintAutomation(state) {
+    $('#librarianAutomationRevoke').hidden = !state.enabled;
+    $('#librarianAutomationCreate').textContent = state.enabled ? 'Replace token' : 'Create token';
+    $('#librarianAutomationState').textContent = state.enabled
+      ? `A token is active${state.allowCloud ? ' and may use the cloud model' : ' (local model only)'}.`
+      : 'No token: automations cannot ask.';
+  }
+
+  async function renderAutomation() {
+    try {
+      paintAutomation(await api('/api/librarian/automation'));
+    } catch (_) { $('#librarianAutomation').hidden = true; }   // another device
+  }
+
+  async function createAutomation() {
+    const allowCloud = $('#librarianAutomationCloud').checked;
+    try {
+      const made = await api('/api/librarian/automation', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowCloud }),
+      });
+      const field = $('#librarianAutomationToken');
+      field.value = made.token;
+      field.hidden = false;
+      field.select();
+      paintAutomation(made);
+      $('#librarianAutomationState').textContent += ' Copy it now: it is not shown again.';
+    } catch (err) {
+      toast(err.message || 'The token could not be created', 'error');
+    }
+  }
+
+  async function revokeAutomation() {
+    try {
+      paintAutomation(await api('/api/librarian/automation', { method: 'DELETE' }));
+      const field = $('#librarianAutomationToken');
+      field.value = '';
+      field.hidden = true;
+    } catch (err) {
+      toast(err.message || 'The token could not be revoked', 'error');
+    }
   }
 
   function renderCloud() {
@@ -391,6 +436,8 @@ export function createLibrarianView(deps) {
     });
     $('#librarianConsent').addEventListener('click', consent);
     $('#librarianKeyRemove').addEventListener('click', removeKey);
+    $('#librarianAutomationCreate').addEventListener('click', createAutomation);
+    $('#librarianAutomationRevoke').addEventListener('click', revokeAutomation);
     $('#librarianAsk').addEventListener('click', ask);
     $('#librarianInput').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey) {
