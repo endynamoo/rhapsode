@@ -8,7 +8,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import config, download
+from . import config, download, licences
+
+#: Kokoro's licence text, beside the weights (THIRD_PARTY.md, review item S9).
+LICENCE_NAME = "kokoro-v1.0.LICENSE"
 
 
 def _emit(text: str) -> None:
@@ -86,8 +89,43 @@ def state() -> dict:
         return dict(_STATE)
 
 
+def licence_path() -> Path:
+    """Where Kokoro's licence text lives: beside the weights.
+
+    A bundle that ships the weights (macOS) ships the licence beside them too; one that
+    does not gets it fetched into the data directory, the folder the app can write.
+    """
+    beside = config.MODEL_PATH.parent / LICENCE_NAME
+    if beside.is_file() or config.MODEL_PATH.parent == config.MODELS_DIR:
+        return beside
+    return config.MODELS_DIR / LICENCE_NAME
+
+
+def licence_state() -> dict:
+    """Kokoro's licence for the status routes: name, link, and whether it is on disk."""
+    return licences.describe("voice", licences.KOKORO, licence_path(),
+                             needed=config.voice_model_ready())
+
+
+def licence_ready() -> bool:
+    return licences.verified(licences.KOKORO, licence_path())
+
+
+def fetch_licence() -> Path:
+    """Save Kokoro's licence text beside the weights; raises LicenceMissing on failure."""
+    path = licences.ensure(licences.KOKORO, licence_path())
+    _emit(f"  \u2713 Licence ({licences.KOKORO.spdx}) - {path.name}")
+    return path
+
+
 def download_weights() -> None:
-    """Fetch whichever weight file is missing or too small."""
+    """Fetch the licence, then whichever weight file is missing or too small.
+
+    The licence comes first: it is a few kilobytes, and a failure there should stop the
+    install before 340 MB, not after it with the weights in place and no terms beside
+    them. A failure raises - the download is reported failed, never finished.
+    """
+    fetch_licence()
     problem = config.voice_model_problem()
     if problem:
         _emit(f"  {problem}")
@@ -113,7 +151,7 @@ def start_download() -> dict:
     with _STATE_LOCK:
         if _STATE["running"]:
             raise RuntimeError("The voice model is already downloading.")
-        if config.voice_model_ready():
+        if config.voice_model_ready() and licence_ready():
             _STATE.update(running=False, done=True, error=None)
             return state()
         _STATE.update(running=True, done=False, error=None, progress=None)
@@ -194,6 +232,7 @@ def main() -> None:
     # reported as "already downloaded".
     if config.voice_model_ready():
         _emit("  \u2713 Kokoro-82M already downloaded")
+        fetch_licence()
     else:
         download_weights()
 

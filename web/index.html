@@ -353,7 +353,8 @@
         <select class="field small" id="setVoice"></select>
       </div>
       <div class="setting" id="voiceModelRow" hidden>
-        <div><label>Voice model</label><p id="voiceModelProblem">Checking the download…</p></div>
+        <div><label>Voice model</label><p id="voiceModelProblem">Checking the download…</p>
+          <p class="licence-line"><a class="licence-link" data-licence="voice" href="/api/licences/voice" target="_blank" rel="noopener">Kokoro-82M licence</a></p></div>
         <button class="btn-ghost" id="voiceModelRepair">Download it again</button>
       </div>
       <div class="setting">
@@ -394,8 +395,9 @@
         </div>
         <p class="engine-status" id="engineCpuNote">No usable GPU? Reading, narration and export still work; CPU painting is planned for 0.4.</p>
       </div>
-      <div class="setting">
-        <div><label>Polish stills</label><p>Re-draw each painted still once to settle hands, faces and ink; doubles painting time</p></div>
+      <div class="setting" id="polishRow">
+        <div><label>Polish stills</label><p>Re-draw each painted still once to settle hands, faces and ink; doubles painting time</p>
+          <p class="licence-line"><a class="licence-link" data-licence="faces" href="/api/licences/faces" target="_blank" rel="noopener">YuNet licence</a> <a class="licence-link" data-licence="person" href="/api/licences/person" target="_blank" rel="noopener">RTMDet licence</a> <a class="licence-link" data-licence="pose" href="/api/licences/pose" target="_blank" rel="noopener">RTMPose licence</a></p></div>
         <button class="switch" id="setPolish" role="switch" aria-checked="true"><i></i></button>
       </div>
       <div class="setting setting-sub">
@@ -426,7 +428,8 @@
         <button class="switch" id="setTranslate" role="switch" aria-checked="true"><i></i></button>
       </div>
       <div class="setting" id="translateModelRow">
-        <div><label>On-device translator</label><p id="translateModelState">Checking.</p></div>
+        <div><label>On-device translator</label><p id="translateModelState">Checking.</p>
+          <p class="licence-line"><a class="licence-link" data-licence="translator" href="/api/licences/translator" target="_blank" rel="noopener">Qwen2.5 licence</a> <a class="licence-link" data-licence="translator-engine" href="/api/licences/translator-engine" target="_blank" rel="noopener">llama.cpp licence</a></p></div>
         <button class="btn-ghost" id="translateModelGet">Download</button>
       </div>
       <div class="setting" id="translateRouteRow">
@@ -439,7 +442,8 @@
         <button class="btn-ghost" id="engineSetupGet">Set up</button>
       </div>
       <div class="setting" id="ffmpegRow">
-        <div><label>ffmpeg</label><p id="ffmpegState">Checking.</p></div>
+        <div><label>ffmpeg</label><p id="ffmpegState">Checking.</p>
+          <p class="licence-line"><a class="licence-link" data-licence="ffmpeg" href="/api/licences/ffmpeg" target="_blank" rel="noopener">ffmpeg licence</a></p></div>
         <button class="btn-ghost" id="ffmpegGet">Download</button>
       </div>
       <div class="setting">
@@ -519,6 +523,7 @@
       <span id="firstRunFill"></span>
     </div>
     <p class="first-run-detail" id="firstRunDetail">Starting the download&hellip;</p>
+    <p class="first-run-detail licence-line"><a class="licence-link" data-licence="voice" href="/api/licences/voice" target="_blank" rel="noopener">Kokoro-82M licence</a></p>
     <div class="first-run-actions">
       <button type="button" class="btn" id="firstRunRetry" hidden>Try again</button>
       <button type="button" class="btn btn-quiet" id="firstRunSkip">
@@ -544,6 +549,7 @@
       Correct for Spanish, French, Japanese and Chinese, about two seconds a sentence.
       Hindi needs a server you run.
     </p>
+    <p class="first-run-detail licence-line"><a class="licence-link" data-licence="translator" href="/api/licences/translator" target="_blank" rel="noopener">Qwen2.5 licence</a> <a class="licence-link" data-licence="translator-engine" href="/api/licences/translator-engine" target="_blank" rel="noopener">llama.cpp licence</a></p>
     <label class="first-run-check small">
       <input type="checkbox" id="translateLocalSmall">
       <span>Smaller download (1.1&nbsp;GB, weaker in French and Japanese)</span>

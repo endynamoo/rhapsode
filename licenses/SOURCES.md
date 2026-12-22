@@ -58,7 +58,8 @@ Corresponding Source.
 ## What this does not cover
 
 - **Model weights** (Kokoro, FLUX.2 [klein], the detector ONNX files, the Qwen2.5
-  translation weights) are Apache-2.0 and are downloaded at runtime, not bundled. The
+  translation weights) are Apache-2.0 (YuNet: MIT) and are downloaded at runtime, not
+  bundled; each download saves its licence text beside it. The
   translation runtime (`llama-server`, MIT) is fetched the same way. See
   [`../THIRD_PARTY.md`](../THIRD_PARTY.md).
 - **Per-MPL-2.0 packages** (`certifi`, `tqdm`) keep their own licences; they are

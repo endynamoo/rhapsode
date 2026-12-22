@@ -8,6 +8,7 @@ from __future__ import annotations
 
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from . import (
@@ -17,6 +18,7 @@ from . import (
     enginesetup,
     ffmpeg,
     imaging,
+    licences,
     localmt,
     store,
     translate,
@@ -102,7 +104,8 @@ def voice_model_status() -> dict:
     `/api/health` answers a dozen subsystems and re-checks the engine; a progress bar that
     polls once a second should not do that.
     """
-    return {"ready": config.voice_model_ready(), "state": bootstrap.state()}
+    return {"ready": config.voice_model_ready(), "state": bootstrap.state(),
+            "licence": bootstrap.licence_state()}
 
 
 @router.post("/api/voice-model", status_code=202)
@@ -111,9 +114,10 @@ def repair_voice_model() -> dict:
 
     Reached from the error that names the cause: a truncated or placeholder
     `kokoro-v1.0.onnx` used to leave an install broken with no way back short of
-    hand-deleting files.
+    hand-deleting files. Weights that are fine but have no licence beside them fetch just
+    the licence.
     """
-    if config.voice_model_ready():
+    if config.voice_model_ready() and bootstrap.licence_ready():
         return {"started": False, "state": bootstrap.state()}
     try:
         state = bootstrap.start_download()
@@ -185,6 +189,28 @@ def setup_engine() -> dict:
                    "what Cinema uses here (CPU painting is planned for 0.4).",
         )
     return enginesetup.start()
+
+
+@router.get("/api/licences/{key}", response_class=PlainTextResponse)
+def licence_text(key: str) -> PlainTextResponse:
+    """The licence text delivered beside a download - what each card's licence link opens.
+
+    Only the delivered copy is served, and only when it is the pinned text: a link never
+    shows a file the app could not verify. A missing one answers 404 with the pinned
+    source, so the reader still learns where the terms are.
+    """
+    resolved = licences.resolve(key)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail=f"no licence called {key!r}")
+    path, spec = resolved
+    present = licences.verified(spec, path) if spec is not None else path.is_file()
+    if not present:
+        where = f" Its text is at {spec.url}" if spec is not None else ""
+        raise HTTPException(
+            status_code=404,
+            detail=f"The licence for {key} has not been downloaded to this computer.{where}",
+        )
+    return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
 
 
 @router.get("/api/ffmpeg")

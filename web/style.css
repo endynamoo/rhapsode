@@ -2098,3 +2098,11 @@ body.focus .focus-exit { display: inline-flex; }
 .librarian-key-row .field { flex: 1; }
 .librarian-key-state { margin: 0; font-size: 0.9em; opacity: 0.85; }
 .librarian-cloud-actions { display: flex; gap: 8px; }
+
+/* The licence delivered beside each download (S9): quiet, but always there. */
+.licence-line { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.first-run-detail.licence-line { margin: -10px 0 18px; font-size: 12px; }
+.licence-link { color: var(--dim); text-decoration: underline; text-underline-offset: 2px; }
+.licence-link:hover { color: var(--accent); }
+.licence-link.missing { color: var(--danger, #e5484d); }
+.search-note .licence-link { margin-left: 8px; }

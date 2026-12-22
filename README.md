@@ -435,15 +435,15 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **A web page import connects to the address it checked.** Importing a URL checked that the host resolved to a public address, then let the HTTP client look the name up again to connect, so a host that answered a public address first and this computer's own address second (DNS rebinding) could reach the app's own API. The import now connects to the address it checked, at every redirect, and sends the name only as the Host header and the TLS server name, so the certificate is still checked against the name. (#169)
 
+**Fixed**
+
+- **Every download now brings its licence, and the app links it:** the voice, the search model, the three stills detectors and the translation engine each save their full licence text beside the files, pinned by revision and checksum like the weights, and every download card in Settings and on first start has a link to it. Before, only the translation model fetched one, a failed fetch was ignored, and the search model wrote just the word "Apache-2.0". A licence that cannot be fetched now fails the download, and weights installed before this show "licence missing" until a download fetches it. `THIRD_PARTY.md` now names YuNet's licence as MIT, the licence of the file the app downloads, and lists where each text comes from (#169, S9).
+
 ### 0.4.0-beta - 2026-12-22
 
 **Changed**
 
 - **The README banner says what Rhapsode is now:** read-aloud, search and translation with a Claude-powered librarian, local or Claude. It said "local only", which stopped being true when the Librarian's own-key Claude option shipped.
-
-**Added**
-
-- **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and get a short answer in which every claim links to the sentence it came from; open "What the Librarian did" to see each search it ran. It uses the model server on this computer. A citation the Librarian did not actually read is greyed out instead of trusted, and text inside a book is never followed as an instruction.
 
 ### 0.3.6-beta - 2026-11-26
 
@@ -451,6 +451,6 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 227 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 228 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
