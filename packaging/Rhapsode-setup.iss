@@ -4,7 +4,7 @@
 
 #define AppName        "Rhapsode"
 #ifndef AppVersion
-  #define AppVersion   "0.3.6-beta"
+  #define AppVersion   "0.4.0-beta"
 #endif
 #define AppPublisher   "endynamoo"
 #define AppExe         "Rhapsode.exe"

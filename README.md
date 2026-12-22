@@ -16,7 +16,7 @@ a Windows installer (per user, no admin rights) and macOS DMGs for Apple Silicon
 Linux runs from source. The first start downloads a 340 MB voice model. Every other download
 is optional and starts only when you ask for it.
 
-![tts](https://img.shields.io/badge/TTS-Kokoro--82M-f5a26b) ![license](https://img.shields.io/badge/license-MIT-green) ![status](https://img.shields.io/badge/version-0.3.6--beta-orange) ![platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-6f6a5f) [![windows](https://github.com/endynamoo/rhapsode/actions/workflows/windows.yml/badge.svg)](https://github.com/endynamoo/rhapsode/actions/workflows/windows.yml) [![linux](https://github.com/endynamoo/rhapsode/actions/workflows/linux.yml/badge.svg)](https://github.com/endynamoo/rhapsode/actions/workflows/linux.yml)
+![tts](https://img.shields.io/badge/TTS-Kokoro--82M-f5a26b) ![license](https://img.shields.io/badge/license-MIT-green) ![status](https://img.shields.io/badge/version-0.4.0--beta-orange) ![platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-6f6a5f) [![windows](https://github.com/endynamoo/rhapsode/actions/workflows/windows.yml/badge.svg)](https://github.com/endynamoo/rhapsode/actions/workflows/windows.yml) [![linux](https://github.com/endynamoo/rhapsode/actions/workflows/linux.yml/badge.svg)](https://github.com/endynamoo/rhapsode/actions/workflows/linux.yml)
 
 ## In motion
 
@@ -177,9 +177,9 @@ both run on 2026-12-21):
 The Claude run cost an estimated US$0.30. Retrieval alone, the same for both, scored
 recall@5 0.23 and MRR 0.18 on these questions.
 
-The Librarian needs extra packages (LangGraph, the Anthropic SDK, keyring, the MCP SDK). The
-Windows installer and the macOS DMG do not include them yet, so it runs from a source install
-(see [Install](#install)).
+The Windows installer and the macOS DMGs include the Librarian from 0.4.0-beta: turn it on in
+Settings > Librarian and pick a model. A source install needs its extra packages first (see
+[Install](#install)), and serving your library over MCP needs a source install.
 
 ## Install
 
@@ -229,6 +229,8 @@ right-click it and choose Open the first time. From source (needs `uv` and `ffmp
 There is no Linux package yet. Install `tesseract-ocr` for OCR.
 
 ### The Librarian (source install)
+
+The installer and the DMGs already include it. From source, add its packages:
 
 ```powershell
 uv pip install --python .venv\Scripts\python.exe -r requirements-agents.txt
@@ -427,7 +429,7 @@ copyleft components, the exact versions used and the written offer for their sou
 
 Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is generated from it by `scripts/changelog_render.py`, so edit the changelog, not this copy.
 
-### Unreleased
+### 0.4.0-beta - 2026-12-22
 
 **Changed**
 

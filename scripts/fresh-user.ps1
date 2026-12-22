@@ -282,6 +282,11 @@ try {
             Check 'translation reports what it can do' ($null -ne $tr.available) `
                 "available=$($tr.available) ports=$($tr.ports -join ',')"
             Check 'the translation step is in the page' ($page -match 'id="translateSetup"')
+            # The Librarian ships in the installer (0.4.0-beta); without its packages the app
+            # only hides the panel, so ask whether this build has them.
+            $lib = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/librarian" -TimeoutSec 20
+            Check 'the Librarian is installed (off until turned on)' ([bool]$lib.installed -and -not [bool]$lib.enabled) `
+                "installed=$($lib.installed) enabled=$($lib.enabled)"
             Check 'the data directory is the default one' (Test-Path (Join-Path $sandbox.local 'Rhapsode')) `
                 (Join-Path $sandbox.local 'Rhapsode')
         }
