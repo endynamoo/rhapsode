@@ -30,6 +30,7 @@ from .provider import ChatResult, ToolCall
 DEFAULT_MODEL = "claude-opus-5-5"
 #: Server-side fallback on a refusal, routed by category (no model list to maintain).
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+REQUEST_TIMEOUT = 60.0  # seconds for one model call
 
 
 def enabled() -> bool:
@@ -165,8 +166,11 @@ class ClaudeProvider:
     def client(self):
         if self._client is None:
             # Zero-argument client: ANTHROPIC_API_KEY, or the `ant auth login` profile.
-            self._client = (_sdk().Anthropic(api_key=self._api_key) if self._api_key
-                            else _sdk().Anthropic())
+            # Our own limits, not the SDK's (10 minutes a request, 2 retries): one question
+            # makes up to five calls, and a stalled connection left the panel spinning.
+            limits = {"timeout": REQUEST_TIMEOUT, "max_retries": 1}
+            self._client = (_sdk().Anthropic(api_key=self._api_key, **limits) if self._api_key
+                            else _sdk().Anthropic(**limits))
         return self._client
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, *,
@@ -203,6 +207,9 @@ class ClaudeProvider:
         except anthropic.APIStatusError as exc:
             raise TransportError(f"Claude said {exc.status_code}: {exc.message}",
                                  status=exc.status_code) from exc
+        except anthropic.APITimeoutError:  # before its parent, APIConnectionError
+            raise TransportError(f"Claude took longer than {REQUEST_TIMEOUT:.0f} s to answer; "
+                                 "try again.", status=504) from None
         except anthropic.APIConnectionError:
             raise TransportError("Claude could not be reached; check the internet "
                                  "connection.") from None

@@ -71,6 +71,15 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **An open window hears quick-read requests again.** The connection a window keeps open for
+  them failed every time after a restructuring; it now works and has its own test.
+- **The Librarian can answer about a book added a moment ago.** A new book waits to be indexed
+  until you open search or restart; asking the Librarian now starts indexing too, and until it
+  finishes the answer names the books it could not search yet instead of saying they are not in
+  your library.
+- **A Librarian question always ends.** Each request to Claude now gives up after 60 seconds and
+  a whole question after 150, with a message, where a stalled connection could keep the panel
+  waiting for many minutes.
 - **Quitting while a sentence is being spoken no longer raises an error,** a failed audio
   write no longer leaves temporary files behind, and the voice download screen can no
   longer freeze when the voice is already installed.
