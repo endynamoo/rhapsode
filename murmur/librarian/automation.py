@@ -7,6 +7,13 @@ settings, which other devices can read). It also carries one decision: whether r
 it starts may use a cloud model that bills the reader. Off unless chosen.
 
 Runs it starts never write: no notes, cards or exports (there is nobody to approve).
+
+What it is not: a boundary against other programs on this computer. Rhapsode's own API
+answers any local caller without a token (the app's page is one), including
+/api/librarian/ask and /approve, and a program running as the reader can read the data
+folder directly anyway. The token makes the automation path explicit and revocable and
+carries its cloud decision; the cross-site guard keeps web pages out; local programs are
+trusted, as everywhere in Rhapsode.
 """
 from __future__ import annotations
 

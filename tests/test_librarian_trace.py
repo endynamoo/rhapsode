@@ -105,7 +105,7 @@ class SpanTests(TraceTest):
 
         class Tracer:
             @contextlib.contextmanager
-            def start_as_current_span(self, name):
+            def start_as_current_span(self, name, **options):
                 span = Span(name)
                 yield span
                 recorded.append((name, span.attributes))

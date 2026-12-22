@@ -203,8 +203,9 @@ def build(provider: ModelProvider, checkpointer=None):
                         pending.append({"callId": call.id, **handoff.propose(
                             call.arguments, retrieved, provider)})
                         continue
-                    with trace.span("librarian.handoff", target=str(
-                            call.arguments.get("target_lang", ""))[:8]):
+                    target = str(call.arguments.get("target_lang", ""))
+                    with trace.span("librarian.handoff", target=target if target in
+                                    handoff.language.LANGUAGES else "other"):
                         result, more, spent = handoff.run(call.arguments, retrieved, provider)
                     steps.extend(more)
                     reviews.append(result)
@@ -228,7 +229,7 @@ def build(provider: ModelProvider, checkpointer=None):
                     error = str(exc)
             else:
                 try:
-                    with trace.span("librarian.tool", tool=call.name):
+                    with trace.span("librarian.tool", tool=trace.tool_name(call.name)):
                         result = tools.run(call.name, call.arguments)
                 except tools.ToolError as exc:
                     error = str(exc)
@@ -387,6 +388,20 @@ class _Waiting:
             self.conn.execute("CREATE TABLE IF NOT EXISTS librarian_pending ("
                               "thread TEXT PRIMARY KEY, entry TEXT NOT NULL, "
                               "created REAL NOT NULL)")
+        self.drop_orphans()
+
+    def drop_orphans(self) -> None:
+        """Remove runs that were in flight when the process died (killed, crashed, power
+        lost): their checkpoints hold the question and passages but nobody is waiting on
+        them, so nothing else would ever delete them. Runs waiting for approval stay."""
+        waiting = {row[0] for row in
+                   self.conn.execute("SELECT thread FROM librarian_pending").fetchall()}
+        threads = {row[0] for row in self.saver.conn.execute(
+            "SELECT DISTINCT thread_id FROM checkpoints").fetchall()}
+        for thread in threads - waiting:
+            self.saver.delete_thread(thread)
+        if threads - waiting:
+            self.scrub()
 
     def put(self, entry: dict) -> None:
         if self.memory is not None:
@@ -412,7 +427,7 @@ class _Waiting:
         rows = self.conn.execute("SELECT entry FROM librarian_pending").fetchall()
         return [json.loads(row[0]) for row in rows]
 
-    def scrub(self) -> None:
+    def scrub(self, attempt: int = 0) -> None:
         """Fold the write-ahead log back into the file and empty it, so the deleted rows
         of a finished run are gone from disk, not waiting in the log to be overwritten."""
         conn = getattr(self.saver, "conn", None)
@@ -420,12 +435,22 @@ class _Waiting:
             return
         try:
             with self.saver.lock:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                # Never wait on a reader: a busy checkpoint returns at once (its first
+                # column says so) and is retried shortly, off this thread.
+                conn.execute("PRAGMA busy_timeout = 0")
+                try:
+                    busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+                finally:
+                    conn.execute("PRAGMA busy_timeout = 15000")
         except sqlite3.Error:
-            pass   # busy (another reader): the next finished run scrubs again
+            busy = 1
+        if busy and attempt < 5:
+            retry = threading.Timer(2.0 * (attempt + 1), self.scrub, kwargs={"attempt": attempt + 1})
+            retry.daemon = True
+            retry.start()
 
     def close(self) -> None:
-        self.scrub()
+        self.scrub(attempt=5)   # last try, no retry after the connection is closed
         for conn in (self.conn, getattr(self.saver, "conn", None)):
             if conn is not None:
                 conn.close()

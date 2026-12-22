@@ -75,13 +75,23 @@ def _steps(steps: list[dict]) -> list[dict]:
     reader's decision when it was a proposal. Summaries and arguments hold book text."""
     kept = []
     for step in steps or []:
-        item: dict[str, Any] = {"tool": str(step.get("tool") or "")[:40],
+        item: dict[str, Any] = {"tool": tool_name(step.get("tool")),
                                 "ms": float(step.get("ms") or 0.0),
                                 "failed": bool(step.get("error"))}
         if step.get("approval"):
             item["approval"] = "approve" if step["approval"] == "approve" else "decline"
         kept.append(item)
     return kept
+
+
+def tool_name(name: Any) -> str:
+    """A tool's name when it is one of ours; "unknown" for a name the model made up (which
+    is text the model chose, and may carry anything)."""
+    from . import handoff, tools
+
+    known = ({spec["name"] for spec in tools.SPECS + tools.WRITE_SPECS}
+             | {handoff.NAME, "translator", "reviewer"})
+    return name if name in known else "unknown"
 
 
 def cost_usd(provider, usage: dict) -> float | None:
@@ -111,11 +121,14 @@ def record(run_id: str, provider, status: str, seconds: float, usage: dict,
         with _lock:
             conn = _db()
             with conn:
-                started = conn.execute("SELECT started FROM librarian_runs WHERE id = ?",
-                                       (row["id"],)).fetchone()
+                before = conn.execute("SELECT started, seconds, status FROM librarian_runs "
+                                      "WHERE id = ?", (row["id"],)).fetchone()
+                if before is not None and before[2] == "needs_approval":
+                    # A resumed question: its time is both parts, not only the last.
+                    row["seconds"] = round(row["seconds"] + float(before[1]), 2)
                 conn.execute(
                     "INSERT OR REPLACE INTO librarian_runs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    (row["id"], started[0] if started else now, now, row["provider"],
+                    (row["id"], before[0] if before else now, now, row["provider"],
                      row["model"], row["status"], row["seconds"], json.dumps(usage),
                      row["costUsd"], json.dumps(row["steps"]), json.dumps(row["counts"])))
                 conn.execute("DELETE FROM librarian_runs WHERE id NOT IN (SELECT id FROM "
@@ -139,10 +152,14 @@ def recent(limit: int = 50) -> list[dict]:
 def totals(since: float) -> dict:
     """Questions and estimated spend since a time (epoch seconds)."""
     with _lock:
-        count, spend = _db().execute(
-            "SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM librarian_runs WHERE started >= ?",
-            (since,)).fetchone()
-    return {"questions": int(count), "costUsd": round(float(spend), 4)}
+        count, spend, unpriced = _db().execute(
+            "SELECT COUNT(*), COALESCE(SUM(cost_usd), 0), "
+            "SUM(CASE WHEN cost_usd IS NULL AND provider != 'local' THEN 1 ELSE 0 END) "
+            "FROM librarian_runs WHERE started >= ?", (since,)).fetchone()
+    # `unpriced`: cloud runs on a model with no price in claude.PRICES, left out of the sum
+    # rather than counted as free.
+    return {"questions": int(count), "costUsd": round(float(spend), 4),
+            "unpriced": int(unpriced or 0)}
 
 
 @contextmanager
@@ -152,8 +169,17 @@ def span(name: str, **attributes: Any) -> Iterator[Any]:
     if _otel is None:
         yield None
         return
-    with _otel.get_tracer("rhapsode.librarian").start_as_current_span(name) as current:
+    # The API's defaults record an exception's message (and an SDK its stack trace) on
+    # the span; a message can quote a tool argument, a question or book text. So the
+    # span gets the exception's class name only.
+    with _otel.get_tracer("rhapsode.librarian").start_as_current_span(
+            name, record_exception=False, set_status_on_exception=False) as current:
         for key, value in attributes.items():
             if isinstance(value, (str, bool, int, float)):
                 current.set_attribute(f"librarian.{key}", value)
-        yield current
+        try:
+            yield current
+        except BaseException as exc:
+            current.set_attribute("librarian.error", type(exc).__name__)
+            current.set_status(_otel.Status(_otel.StatusCode.ERROR, type(exc).__name__))
+            raise

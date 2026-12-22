@@ -31,3 +31,11 @@ seconds, costUsd, provider}`.
 - It never saves anything: no notes, flashcards or exports (nobody is there to approve).
 - It uses the cloud model only if the token allows it, and one paid question runs at a time.
 - Revoke the token in Settings at any time; a revoked or wrong token gets `401`.
+- At most two runs wait for indexing at once (a third gets `429`), and a wait ends when the
+  indexer stops, even if a book could not be indexed.
+
+**What the token is not:** a lock against other programs on this computer. Rhapsode's API
+answers any local program without a token (the app's own page is one), and a program
+running as you can read your data folder directly. The token is how you switch automations
+on, off and onto the cloud model deliberately; web pages in your browser are kept out by
+Rhapsode's cross-site guard. Run only workflows and scripts you trust.

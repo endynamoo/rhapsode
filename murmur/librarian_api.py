@@ -197,18 +197,32 @@ class RunIn(AskIn):
     waitForIndexSeconds: int = Field(0, ge=0, le=300)
 
 
+_waiters = threading.BoundedSemaphore(2)
+
+
 def _wait_for_index(seconds: int) -> None:
+    """Start indexing and wait until it is done, at most `seconds`. A waiting run holds a
+    server thread, so only two may wait at once (a third gets 429), and the wait ends as
+    soon as the index worker stops: a book that cannot be indexed stays pending forever,
+    and waiting on it would only hold the thread."""
     import time
 
     from . import search
 
-    deadline = time.monotonic() + seconds
-    search.start_background()
-    while time.monotonic() < deadline:
-        status = search.status()
-        if not status.get("pending") and not status.get("indexing", {}).get("running"):
-            return
-        time.sleep(1.0)
+    if not _waiters.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Two automations are already waiting "
+                            "for indexing; try again shortly.")
+    try:
+        deadline = time.monotonic() + seconds
+        search.start_background()
+        time.sleep(0.2)   # let the worker take its queue before the first look
+        while time.monotonic() < deadline:
+            status = search.status()
+            if not status.get("indexing", {}).get("running"):
+                return     # done, or done with books that failed: no point waiting on
+            time.sleep(1.0)
+    finally:
+        _waiters.release()
 
 
 @router.post("/api/librarian/run", dependencies=[Depends(deps.require_local)])

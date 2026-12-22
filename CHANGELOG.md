@@ -49,6 +49,11 @@ phrased for a user, not for a diff reader.
 
 ### Security
 
+- **Nothing of an interrupted Librarian answer stays on disk.** If Rhapsode is closed or
+  crashes mid-answer, the next start removes what that run had stored. Traces and
+  OpenTelemetry spans keep error types only, never their messages, and never a tool name the
+  model made up. The MCP launch command uses Python's `-P`, so a file planted in a project
+  folder cannot be imported by the server.
 - **Imported web pages are cleaned with a patched HTML sanitizer** (`lxml_html_clean` 0.4.7 or
   later), which closes two ways script could survive cleaning.
 - **Saved Librarian questions hold plain data only.** A question waiting for approval is kept

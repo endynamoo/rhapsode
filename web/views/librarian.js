@@ -47,7 +47,8 @@ export function createLibrarianView(deps) {
     if (!cloudChoice()) return;
     try {
       const { week } = await api('/api/librarian/runs?limit=1');
-      line.textContent = `This week: ${week.questions} question${week.questions === 1 ? '' : 's'}, about $${week.costUsd.toFixed(2)} (an estimate; your provider's console shows the bill).`;
+      const unpriced = week.unpriced ? `; ${week.unpriced} not estimated (no price for that model)` : '';
+      line.textContent = `This week: ${week.questions} question${week.questions === 1 ? '' : 's'}, about $${week.costUsd.toFixed(2)}${unpriced} (an estimate; your provider's console shows the bill).`;
       line.hidden = false;
     } catch (_) { /* another device, or nothing yet */ }
   }
@@ -62,6 +63,10 @@ export function createLibrarianView(deps) {
   }
 
   async function renderAutomation() {
+    // A token is shown once, right after it is made; the next time Settings draws, it is gone.
+    const field = $('#librarianAutomationToken');
+    field.value = '';
+    field.hidden = true;
     try {
       paintAutomation(await api('/api/librarian/automation'));
     } catch (_) { $('#librarianAutomation').hidden = true; }   // another device
