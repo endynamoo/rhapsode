@@ -41,12 +41,14 @@ from ..llm.openai_compat import TransportError
 from ..llm.provider import ChatResult, ModelProvider, ToolCall
 from . import grounding, handoff, tools, trace
 
-MAX_ROUNDS = 4
+MAX_ROUNDS = 6   # tool rounds; Claude often searches and reads twice before a write
 # A whole question, all rounds included. Each model call has its own timeout too; this
 # bounds the sum, so the panel always ends with an answer or a message.
 ASK_DEADLINE = 150.0
 _now = time.monotonic  # one name to replace in tests
 NUDGE = "Answer now from the passages above, with citations."
+STEP_LIMIT_ANSWER = ("I could not finish within the Librarian's step limit. Try a narrower "
+                     "question, or name the book.")
 #: Translations run at once on the local model; more than this in one turn is refused,
 #: so one reply cannot queue minutes of model calls.
 MAX_TRANSLATIONS_PER_TURN = 2
@@ -87,6 +89,7 @@ class State(TypedDict, total=False):
     writes: bool          # may this run propose writes (only for a caller on this computer)
     pending: list[dict]   # proposed writes waiting for the reader, in order
     reviews: list[dict]   # translations drafted and reviewed in this run
+    nudged: bool          # the "answer now" message is in the history (once, at the cap)
     answer: str
     usage: dict
     result: dict
@@ -120,26 +123,39 @@ def _describe(call: ToolCall, result: dict | None, error: str | None) -> str:
     return f"Used {call.name}"
 
 
+def _nudge(messages: list[dict], rounds: int, pending: list, state: State) -> bool:
+    """At the round cap, tell the model to answer: stored, once, right after the last
+    tool results and only when no proposal is waiting (its result must come first).
+
+    Stored, not added per request: Claude checks that each request repeats the previous
+    one before adding to it, and a thinking block written after the nudge is refused if a
+    later request leaves the nudge out ("content that preceded this block ... is
+    missing", live run, 2026-12-22). Returns whether the nudge is now in `messages`."""
+    if state.get("nudged"):
+        return True
+    if rounds < MAX_ROUNDS or pending:
+        return False
+    messages.append({"role": "user", "content": NUDGE})
+    return True
+
+
 def build(provider: ModelProvider, checkpointer=None):
     """The compiled graph for one provider. A checkpointer lets a run pause for approval."""
 
     def agent(state: State) -> State:
-        # Past the round cap the tools are withdrawn, so the model must answer.
         if _now() > state.get("deadline", float("inf")):
             raise TransportError(f"The Librarian took longer than {ASK_DEADLINE:.0f} s; "
                                  "try a narrower question.", status=504)
-        offered = None
+        rounds = int(state.get("rounds") or 0)
+        # The same tools on every request of a run, past the cap too. Claude binds each
+        # thinking block to the request it came from, tools included: withdrawing them
+        # at the cap made Claude refuse the replayed blocks ("The `tools` list differs"),
+        # and every question that needed four rounds failed. Past the cap the model is
+        # told to answer, and a tool call it makes anyway is refused (run_tools).
+        offered = (tools.SPECS + [handoff.SPEC]
+                   + (tools.WRITE_SPECS if state.get("writes") else []))
         messages = state["messages"]
-        if int(state.get("rounds") or 0) < MAX_ROUNDS:
-            offered = (tools.SPECS + [handoff.SPEC]
-                       + (tools.WRITE_SPECS if state.get("writes") else []))
-        else:
-            # Added to this request only, never stored: stored, it could land between a
-            # tool call and its result (a write answered after the reader approves), an
-            # order the Messages API rejects.
-            messages = messages + [{"role": "user", "content": NUDGE}]
-        with trace.span("librarian.model", provider=provider.name,
-                        round=int(state.get("rounds") or 0), tools=offered is not None) as span:
+        with trace.span("librarian.model", provider=provider.name, round=rounds) as span:
             reply = provider.chat(messages, tools=offered, max_tokens=700)
             if span is not None:
                 for key, value in reply.usage.items():
@@ -148,7 +164,13 @@ def build(provider: ModelProvider, checkpointer=None):
         for key, value in reply.usage.items():
             usage[key] = usage.get(key, 0) + int(value or 0)
         calls = list(reply.tool_calls)
-        if not calls and int(state.get("rounds") or 0) == 0:
+        if calls and rounds > MAX_ROUNDS:
+            # Told to answer, refused its tools once, and still calling them: stop here
+            # with what it said (this is the last request, so nothing is replayed).
+            reply = ChatResult(text=reply.text.strip() or STEP_LIMIT_ANSWER, usage=reply.usage,
+                               stop_reason="end_turn", model=reply.model)
+            calls = []
+        if not calls and rounds == 0:
             # The first reply answered from memory. Ground it: search with the question.
             # Only on the first reply: a search that found nothing must not trigger the
             # same search again on every turn (that looped until the recursion limit).
@@ -184,6 +206,8 @@ def build(provider: ModelProvider, checkpointer=None):
             result, error = None, None
             if arguments is None:
                 error = "the arguments were not valid JSON"
+            elif int(state.get("rounds") or 0) >= MAX_ROUNDS:
+                error = "The step limit is reached: answer now from the passages above."
             elif call.name == handoff.NAME:
                 translations += 1
                 try:
@@ -246,8 +270,9 @@ def build(provider: ModelProvider, checkpointer=None):
                              "content": json.dumps({"error": error} if error else result,
                                                    ensure_ascii=False)})
         rounds = int(state.get("rounds") or 0) + 1
+        nudged = _nudge(messages, rounds, pending, state)
         return {"messages": messages, "retrieved": retrieved, "steps": steps, "rounds": rounds,
-                "pending": pending, "reviews": reviews, "usage": usage}
+                "pending": pending, "reviews": reviews, "usage": usage, "nudged": nudged}
 
     def approve(state: State) -> State:
         """Pause for the reader's decision on the first proposed write, then carry it out
@@ -300,8 +325,10 @@ def build(provider: ModelProvider, checkpointer=None):
         message = {"role": "tool", "tool_call_id": item["callId"],
                    "content": json.dumps({"error": error} if error else result,
                                          ensure_ascii=False)}
+        messages = state["messages"] + [message]
+        nudged = _nudge(messages, int(state.get("rounds") or 0), pending, state)
         # The reader may have taken minutes to decide: the time limit restarts here.
-        return {"messages": state["messages"] + [message], "pending": pending,
+        return {"messages": messages, "pending": pending, "nudged": nudged,
                 "steps": steps, "reviews": reviews, "usage": usage,
                 "deadline": _now() + ASK_DEADLINE}
 
@@ -564,7 +591,7 @@ def ask(question: str, provider: ModelProvider, *, writes: bool = False) -> dict
     thread = uuid.uuid4().hex
     config = {"configurable": {"thread_id": thread},
               # Each round is agent + tools (+ approvals), plus the final agent and ground.
-              "recursion_limit": 3 * MAX_ROUNDS + 6}
+              "recursion_limit": 3 * MAX_ROUNDS + 12}
     state: State = {
         "question": question,
         "messages": [{"role": "system", "content": SYSTEM},
@@ -591,7 +618,9 @@ def _trace_failure(graph, config: dict, thread: str, provider, started: float,
         values = graph.get_state(config).values
     except Exception:  # noqa: BLE001 - the trace must not hide the real error
         values = {}
-    trace.record(thread, provider, f"error:{type(exc).__name__}"[:40],
+    status = getattr(exc, "status", None)   # an HTTP status: a number, never text
+    code = f":{status}" if isinstance(status, int) else ""
+    trace.record(thread, provider, f"error:{type(exc).__name__}{code}"[:40],
                  time.perf_counter() - started, values.get("usage") or {},
                  values.get("steps") or [])
 
@@ -621,7 +650,7 @@ def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
         raise put_back(ValueError("Choose approve or decline."))
     edited = decision.get("arguments")
     graph = build(provider, checkpointer())
-    config = {"configurable": {"thread_id": entry["thread"]}, "recursion_limit": 3 * MAX_ROUNDS + 6}
+    config = {"configurable": {"thread_id": entry["thread"]}, "recursion_limit": 3 * MAX_ROUNDS + 12}
     if edited is not None:
         # Checked before resuming, so a bad edit is a message to the reader, not a
         # failed write the model has to explain.

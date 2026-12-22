@@ -68,7 +68,7 @@ class RecordTests(TraceTest):
         with self.assertRaises(TransportError):
             agent.ask(QUESTION, ScriptedProvider([gone]))
         run = trace.recent()[0]
-        self.assertEqual("error:TransportError", run["status"])
+        self.assertEqual("error:TransportError:503", run["status"], "class and HTTP status only")
         self.assertNotIn("zzqx", repr(run))
 
     def test_old_runs_are_dropped(self) -> None:

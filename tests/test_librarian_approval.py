@@ -235,10 +235,9 @@ class ReviewFindingsTests(GateTest):
     def test_a_write_in_the_last_round_keeps_tool_results_next_to_their_call(self) -> None:
         from murmur.llm import claude
 
-        provider = ScriptedProvider([
-            call("search_library", query="lighthouse"),
-            call("search_library", query="keeper"),
-            call("search_library", query="stairs"),
+        searches = [call("search_library", query="lighthouse keeper stairs")
+                    for _ in range(agent.MAX_ROUNDS - 1)]     # the write is the last round
+        provider = ScriptedProvider(searches + [
             call("save_note", cite=self.cite, text="Late note."),
             ChatResult(text="Saved."),
         ])
@@ -254,7 +253,9 @@ class ReviewFindingsTests(GateTest):
         last = converted[-1]["content"]
         self.assertEqual("tool_result", last[0]["type"], "tool results open the turn")
         self.assertEqual(agent.NUDGE, last[-1]["text"], "the nudge follows them")
-        self.assertIsNone(provider.calls[-1]["tools"], "past the cap the tools are withdrawn")
+        self.assertEqual([spec["name"] for spec in provider.calls[0]["tools"]],
+                         [spec["name"] for spec in provider.calls[-1]["tools"]],
+                         "the same tools on every request (Claude binds thinking to them)")
 
     def test_a_write_that_fails_on_disk_is_reported_not_a_crash(self) -> None:
         def locked(*_a, **_k):
