@@ -17,7 +17,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import config, proc
+from . import config, fluxweights, proc
 from .activity import activity
 
 MODELS = {
@@ -667,6 +667,24 @@ class FluxKleinBackend(ImageBackend):
         return config.FLUX_GENERATE.exists()
 
     @staticmethod
+    def _model() -> str:
+        """The pinned, checked mflux weights as a local folder - never the bare repo name.
+
+        Given `mflux-community/...`, mflux loads whatever snapshot of that repo is cached or
+        downloads `main` (the repo is not in mflux's own pin list). scripts/setup_flux.sh
+        fetches the pinned commit and checks every file; this refuses to paint without it.
+        The first call hashes ~4.6 GB once; after that the marker makes it a stat per file.
+        """
+        hub = fluxweights.hub_cache(painter_env())
+        try:
+            return str(fluxweights.verified_snapshot("mflux", hub))
+        except fluxweights.WeightsError as exc:
+            raise ImageError(
+                f"The FLUX.2 weights are not the pinned, checked copy ({exc}). "
+                "Run scripts/setup_flux.sh to fetch them."
+            ) from exc
+
+    @staticmethod
     def _run(cmd: list[str], out_path: Path) -> None:
         env = painter_env()
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -683,10 +701,11 @@ class FluxKleinBackend(ImageBackend):
                  init_image: Path | None = None, strength: float = 0.5,
                  reference_image: Path | None = None) -> None:
         steps = str(MODELS[self.model_key]["steps"])
+        model = self._model()
         if reference_image is not None and Path(reference_image).exists():
             cmd = [
                 str(config.FLUX_EDIT),
-                "--model", config.FLUX_MODEL_ID,
+                "--model", model,
                 "--base-model", config.FLUX_BASE_MODEL,
                 "--image-paths", str(reference_image),
                 "--prompt", prompt,
@@ -698,7 +717,7 @@ class FluxKleinBackend(ImageBackend):
         else:
             cmd = [
                 str(config.FLUX_GENERATE),
-                "--model", config.FLUX_MODEL_ID,
+                "--model", model,
                 "--base-model", config.FLUX_BASE_MODEL,
                 "--prompt", prompt,
                 "--steps", steps,
