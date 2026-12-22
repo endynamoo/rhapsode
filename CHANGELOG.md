@@ -26,6 +26,13 @@ phrased for a user, not for a diff reader.
   language) while the Reviewer checks it without rewriting it: a changed number, a lost or
   added "not", or a missing glossary term is marked for you to check. With a cloud model, a
   translation costs two more calls, so it asks first and shows an estimate.
+- **See what the Librarian spent, and let n8n ask it.** Each answer shows how long it took
+  and, on a cloud model, about what it cost; Settings shows the week's total. Every run is
+  traced (steps, timings, tokens, cost, never your question or the book's text), and the
+  same runs are reported to OpenTelemetry if you set it up. Under Settings > Librarian >
+  Automations, a token lets a workflow tool on this computer, such as n8n, ask the
+  Librarian; it can never save anything, and uses your cloud key only if you allow it.
+  An example n8n workflow emails a cited summary of every book you drop into a folder.
 - **Local or cloud AI for the Librarian is your choice.** Settings > Librarian model: "On this
   computer" (private, free, less accurate) or Claude with your own API key (much better answers;
   your question and the passages it reads are sent to Anthropic). The key is checked with
