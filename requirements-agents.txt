@@ -6,3 +6,4 @@ langgraph>=1.3,<2
 anthropic>=2.24,<3
 keyring>=25,<26
 langgraph-checkpoint-sqlite>=3.2,<4   # a question waiting for approval survives a restart (librarian.db)
+mcp>=2.4,<3   # python -m murmur.librarian.mcp_server: the library, read-only, for Claude Desktop/Code

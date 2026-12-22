@@ -172,6 +172,17 @@ def _db():
     Closing matters: on Windows an open handle keeps the file locked.
     """
     path = db_path()
+    if config.READ_ONLY:
+        # Another process (the app) owns the index: open it as it is, never create or
+        # migrate it. A missing index raises sqlite3.OperationalError for the caller.
+        conn = store.connect(path, timeout=15, check_same_thread=False)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=15000")
+            yield conn
+        finally:
+            conn.close()
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     key = str(path.resolve())
     if key in _ready and not path.exists():
@@ -705,6 +716,10 @@ def start_background(*, force: bool = False, delay: float = 0.0) -> dict:
     database is touched on the worker thread only.
     """
     global _worker, _force_all
+    if config.READ_ONLY:
+        # A read-only process (the MCP server) must not index next to the running app:
+        # the app's own worker is the one writer of search.db.
+        return status()
     with _work_lock:
         if force:
             _force_all = True

@@ -153,21 +153,24 @@ def _int(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(high, number))
 
 
-def still_indexing() -> list[str]:
+def still_indexing(start: bool = True) -> list[str]:
     """Titles of books the search index has not read yet, and the index worker started.
 
     A book is only queued when it is imported; the search panel and startup start the
     worker. Without this a reader who adds a book and asks the Librarian at once is told
     the book is not in the library. Asking counts as asking to search, so it starts it.
+    `start=False` only reports: the MCP server is a second process next to the app, and
+    the app's worker is the one writer of the index.
     """
     status = search.status()
     if not status.get("pending"):
         return []
-    search.start_background()
+    if start:
+        search.start_background()
     return [doc["title"] for doc in status.get("pendingDocs", [])][:MAX_HITS]
 
 
-def search_library(query: str, k: int = 5) -> dict:
+def search_library(query: str, k: int = 5, *, start_indexing: bool = True) -> dict:
     query = str(query or "").strip()[:MAX_QUERY_CHARS]
     if not query:
         raise ToolError("search_library needs a query.")
@@ -184,7 +187,7 @@ def search_library(query: str, k: int = 5) -> dict:
             "text": text,
         })
     found = {"query": query, "mode": result["mode"], "passages": passages, "note": DATA_NOTE}
-    pending = still_indexing()
+    pending = still_indexing(start=start_indexing)
     if pending:
         found["stillIndexing"] = pending
     return found

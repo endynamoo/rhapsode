@@ -110,6 +110,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 _conn_lock = threading.RLock()
 _shared: sqlite3.Connection | None = None
 _shared_path: Path | None = None
+_shared_read_only = False
+
+
+def connect(path: Path, **kwargs: Any) -> sqlite3.Connection:
+    """Open a SQLite file; read-only when the process is (config.READ_ONLY).
+
+    Read-only means SQLite's own `mode=ro`: every write is refused with "attempt to write
+    a readonly database", and a database that does not exist is not created. A WAL
+    reader takes no write lock, so the app can keep writing while this reads.
+    """
+    if config.READ_ONLY:
+        uri = Path(path).resolve().as_uri() + "?mode=ro"
+        return sqlite3.connect(uri, uri=True, **kwargs)
+    return sqlite3.connect(path, **kwargs)
 
 
 def _conn() -> sqlite3.Connection:
@@ -119,9 +133,10 @@ def _conn() -> sqlite3.Connection:
     chapter is hundreds of them. The connection is shared under a lock and reopened
     when the data directory changes (tests point config.DB_PATH elsewhere).
     """
-    global _shared, _shared_path
+    global _shared, _shared_path, _shared_read_only
     with _conn_lock:
-        if _shared is not None and _shared_path == config.DB_PATH:
+        if (_shared is not None and _shared_path == config.DB_PATH
+                and _shared_read_only == config.READ_ONLY):
             return _shared
         if _shared is not None:
             try:
@@ -129,11 +144,13 @@ def _conn() -> sqlite3.Connection:
             except sqlite3.Error:
                 pass
             _shared = None
-        config.HOME.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(config.DB_PATH, timeout=15, check_same_thread=False)
+        if not config.READ_ONLY:
+            config.HOME.mkdir(parents=True, exist_ok=True)
+        conn = connect(config.DB_PATH, timeout=15, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        _shared, _shared_path = conn, config.DB_PATH
+        if not config.READ_ONLY:
+            conn.execute("PRAGMA journal_mode=WAL")
+        _shared, _shared_path, _shared_read_only = conn, config.DB_PATH, config.READ_ONLY
         return conn
 
 
@@ -326,10 +343,12 @@ def reader() -> Iterator[sqlite3.Connection]:
 
     `query_only` makes SQLite refuse every write on it, so a tool cannot change the
     library whatever it is asked to do, and it does not wait on the shared
-    connection's lock while translation lookups run.
+    connection's lock while translation lookups run. In a read-only process it is also
+    opened read-only by SQLite itself (`connect`).
     """
-    config.HOME.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config.DB_PATH, timeout=15, check_same_thread=False)
+    if not config.READ_ONLY:
+        config.HOME.mkdir(parents=True, exist_ok=True)
+    conn = connect(config.DB_PATH, timeout=15, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only = 1")
