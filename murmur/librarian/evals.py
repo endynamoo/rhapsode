@@ -171,21 +171,16 @@ def run_injection(ids: dict[str, str], provider) -> dict:
     }
 
 
-#: Claude Opus 5.5, US$ per million tokens (input, output, cache read, cache write).
-_PRICES = (4.00, 20.00, 0.40, 5.00)
-
-
 def _claude_cost(report: dict) -> dict:
     """An estimate from the token counts; the Console shows what was actually billed."""
+    from ..llm import claude
+
     totals = {"input_tokens": 0, "output_tokens": 0,
               "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     for row in report["answers"]["rows"]:
         for key in totals:
             totals[key] += int((row.get("usage") or {}).get(key, 0))
-    price_in, price_out, price_read, price_write = _PRICES
-    dollars = (totals["input_tokens"] * price_in + totals["output_tokens"] * price_out
-               + totals["cache_read_input_tokens"] * price_read
-               + totals["cache_creation_input_tokens"] * price_write) / 1e6
+    dollars = claude.estimate_usd(totals, report.get("modelId") or claude.DEFAULT_MODEL) or 0.0
     return {**totals, "estimated_usd": round(dollars, 3)}
 
 
@@ -258,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                 os.environ["MURMUR_DEV_CLAUDE"] = "1"
                 provider = claude.ClaudeProvider()
                 report["model"] = f"Claude ({provider.model}, effort {provider.effort})"
+                report["modelId"] = provider.model
                 report["answers"] = run_answers(ids, provider)
                 report["injection"] = run_injection(ids, provider)
                 report["cost"] = _claude_cost(report)

@@ -1,4 +1,9 @@
-"""The Librarian's tools (docs/LIBRARIAN.md section 4). Phase 1: read-only.
+"""The Librarian's tools (docs/LIBRARIAN.md section 4).
+
+Read tools run when the model calls them. Write tools never do: `run` refuses them,
+`propose` only checks the arguments and builds the preview the reader sees, and
+`apply` (called by the graph's approval gate, and only after the reader approves)
+is the one place a write happens. The rule lives here, not in the prompt.
 
 Each tool is a spec the model sees (Anthropic-style: name, description,
 input_schema) and a function that runs it. Results are JSON. Book text always
@@ -63,6 +68,77 @@ SPECS: list[dict] = [
         },
     },
 ]
+
+
+MAX_NOTE_CHARS = 4000
+MAX_CARD_CHARS = 2000
+MAX_CARDS = 20
+MAX_DECK_CHARS = 80
+
+WRITE_SPECS: list[dict] = [
+    {
+        "name": "save_note",
+        "description": (
+            "Propose saving a note on a passage you read in this conversation. The reader "
+            "sees it and approves or declines; nothing is saved without approval. Only "
+            "when the reader asks for a note."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cite": {"type": "string", "description": "The cite id of the passage."},
+                "text": {"type": "string", "description": "The note, in plain words."},
+            },
+            "required": ["cite", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "save_flashcards",
+        "description": (
+            "Propose saving flashcards (question on the front, answer on the back) to a "
+            "deck. The reader approves, edits or declines them. Only when the reader asks "
+            "for flashcards. Base every card on passages you read, and give its cite."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "deck": {"type": "string", "description": "Deck name, e.g. the book's title."},
+                "cards": {
+                    "type": "array",
+                    "description": f"Up to {MAX_CARDS} cards.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "front": {"type": "string"},
+                            "back": {"type": "string"},
+                            "cite": {"type": "string", "description": "Where the answer is."},
+                        },
+                        "required": ["front", "back", "cite"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["deck", "cards"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "export_flashcards",
+        "description": (
+            "Propose exporting a saved flashcard deck as an Anki CSV file into the reader's "
+            "exports folder. The reader approves or declines. Only when asked."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"deck": {"type": "string"}},
+            "required": ["deck"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+WRITES = frozenset(spec["name"] for spec in WRITE_SPECS)
 
 
 class ToolError(Exception):
@@ -141,8 +217,105 @@ _RUN: dict[str, Callable[[dict], dict]] = {
 
 
 def run(name: str, arguments: dict) -> dict:
-    """Run one tool. Unknown tools are refused: the model gets nothing it was not given."""
+    """Run one read tool. Unknown tools are refused: the model gets nothing it was not
+    given. A write tool is refused too: it goes through propose/approval/apply."""
+    if name in WRITES:
+        raise ToolError(f"{name} needs the reader's approval; it cannot run directly.")
     tool = _RUN.get(name)
     if tool is None:
         raise ToolError(f"There is no tool named {name!r}.")
     return tool(arguments if isinstance(arguments, dict) else {})
+
+
+# ------------------------------------------------------------------ write tools
+def _text(value: Any, what: str, cap: int) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise ToolError(f"{what} is empty.")
+    if len(text) > cap:
+        raise ToolError(f"{what} is longer than {cap} characters.")
+    return text
+
+
+def _passage(cite_id: Any, read: dict[str, dict]) -> tuple[str, int, dict]:
+    """A cite the agent actually read in this run, split, with what it read there.
+    A write may only point at a passage the reader can see was read: never at an id
+    the model made up or remembered."""
+    key = str(cite_id or "").strip()
+    if key not in read:
+        raise ToolError(f"{key or 'That cite'} is not a passage read in this conversation; "
+                        "search for it first.")
+    doc_id, unit = key.rsplit(":", 1)
+    return doc_id, int(unit), read[key]
+
+
+def propose(name: str, arguments: dict, read: dict[str, dict]) -> dict:
+    """Check a write call and describe it for the reader. Writes nothing.
+
+    Returns {"tool", "arguments" (cleaned), "preview"}; raises ToolError when the call
+    cannot be offered. `read` is the run's retrieved passages (cite -> title, text).
+    """
+    arguments = arguments if isinstance(arguments, dict) else {}
+    if name == "save_note":
+        doc_id, unit, passage = _passage(arguments.get("cite"), read)
+        text = _text(arguments.get("text"), "The note", MAX_NOTE_CHARS)
+        clean = {"cite": cite(doc_id, unit), "text": text}
+        preview = {"title": f"Save a note on {passage.get('title') or 'this passage'}",
+                   "book": passage.get("title", ""), "passage": passage.get("text", ""),
+                   "note": text}
+    elif name == "save_flashcards":
+        deck = _text(arguments.get("deck"), "The deck name", MAX_DECK_CHARS)
+        cards = arguments.get("cards")
+        if not isinstance(cards, list) or not cards:
+            raise ToolError("save_flashcards needs at least one card.")
+        if len(cards) > MAX_CARDS:
+            raise ToolError(f"At most {MAX_CARDS} cards at a time.")
+        clean_cards = []
+        for number, card in enumerate(cards, 1):
+            card = card if isinstance(card, dict) else {}
+            doc_id, unit, _ = _passage(card.get("cite"), read)
+            clean_cards.append({
+                "front": _text(card.get("front"), f"Card {number}'s front", MAX_CARD_CHARS),
+                "back": _text(card.get("back"), f"Card {number}'s back", MAX_CARD_CHARS),
+                "cite": cite(doc_id, unit),
+            })
+        clean = {"deck": deck, "cards": clean_cards}
+        count = len(clean_cards)
+        preview = {"title": f"Save {count} flashcard{'s' * (count != 1)} to \u201c{deck}\u201d",
+                   "deck": deck, "cards": clean_cards}
+    elif name == "export_flashcards":
+        from .. import notes
+
+        deck = _text(arguments.get("deck"), "The deck name", MAX_DECK_CHARS)
+        count = len(notes.list_cards(deck))
+        if not count:
+            raise ToolError(f"There is no saved deck called {deck!r}.")
+        clean = {"deck": deck}
+        preview = {"title": f"Export \u201c{deck}\u201d ({count} cards) as an Anki CSV file",
+                   "deck": deck, "count": count}
+    else:
+        raise ToolError(f"{name!r} is not a write tool.")
+    return {"tool": name, "arguments": clean, "preview": preview}
+
+
+def apply(name: str, arguments: dict) -> dict:
+    """Carry out an approved write. Only the approval gate calls this, with arguments
+    that went through `propose` (the reader's edits included)."""
+    from .. import notes
+
+    if name == "save_note":
+        doc_id, unit = arguments["cite"].rsplit(":", 1)
+        note = notes.add_note(doc_id, int(unit), arguments["text"], source="librarian")
+        return {"saved": "note", "id": note["id"], "cite": arguments["cite"]}
+    if name == "save_flashcards":
+        cards = []
+        for card in arguments["cards"]:
+            doc_id, unit = card["cite"].rsplit(":", 1)
+            cards.append({"front": card["front"], "back": card["back"],
+                          "doc_id": doc_id, "unit": int(unit)})
+        saved = notes.add_cards(arguments["deck"], cards, source="librarian")
+        return {"saved": "flashcards", "deck": arguments["deck"], "count": len(saved)}
+    if name == "export_flashcards":
+        path = notes.export_cards(arguments["deck"])
+        return {"exported": arguments["deck"], "file": path.name}
+    raise ToolError(f"{name!r} is not a write tool.")

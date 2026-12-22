@@ -3,7 +3,8 @@
 The app, the access guard and the static mounts. Routes live in their own modules:
 documents in `library_api`, health and settings in `system_api`, model downloads and
 setup in `models_api`, speech and the event stream in `speech_api`, audio export in
-`export_api`, films in `film_api` and search in `search_api`.
+`export_api`, films in `film_api`, search in `search_api`, and notes, flashcards and
+glossaries in `notes_api`.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from .film_api import router as film_router
 from .library_api import router as library_router
 from .librarian_api import router as librarian_router
 from .models_api import router as models_router
+from .notes_api import router as notes_router
 from .search_api import router as search_router
 from .speech_api import router as speech_router
 from .system_api import router as system_router
@@ -62,6 +64,7 @@ app.include_router(models_router)
 app.include_router(speech_router)
 app.include_router(export_api.router)
 app.include_router(librarian_router)
+app.include_router(notes_router)
 app.include_router(library_router)
 
 # Network exposure. Loopback requests (the desktop window, Quick Read) are always
@@ -121,6 +124,24 @@ async def access_guard(request: Request, call_next):
         {"detail": "Rhapsode is private. Open the link containing ?token=… to continue."},
         status_code=401,
     )
+
+
+# Answers, proposals waiting for approval, notes and glossaries carry book text and the
+# reader's own words: never kept in the browser's disk cache.
+_PRIVATE_API = ("/api/librarian", "/api/notes", "/api/cards", "/api/glossaries")
+
+
+@app.middleware("http")
+async def api_headers(request: Request, call_next):
+    """Headers for every API response, refusals included (registered after access_guard,
+    so it wraps it). The page itself sets its own, stricter set in `index`."""
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/api/"):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if path.startswith(_PRIVATE_API):
+            response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.exception_handler(RequestValidationError)

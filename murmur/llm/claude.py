@@ -31,6 +31,23 @@ DEFAULT_MODEL = "claude-opus-5-5"
 #: Server-side fallback on a refusal, routed by category (no model list to maintain).
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 REQUEST_TIMEOUT = 60.0  # seconds for one model call
+MIN_OUTPUT_TOKENS = 4096  # every call leaves room for adaptive thinking before the answer
+
+#: US$ per million tokens: input, output, cache read, cache write (5-minute).
+#: Estimates only; the Console shows what was actually billed.
+PRICES = {"claude-opus-5-5": (4.00, 20.00, 0.20, 5.00)}
+
+
+def estimate_usd(usage: dict, model: str = DEFAULT_MODEL) -> float | None:
+    """Dollars for a usage dict (the four token counts), or None for an unknown model."""
+    prices = PRICES.get(model)
+    if prices is None:
+        return None
+    price_in, price_out, price_read, price_write = prices
+    return (int(usage.get("input_tokens", 0)) * price_in
+            + int(usage.get("output_tokens", 0)) * price_out
+            + int(usage.get("cache_read_input_tokens", 0)) * price_read
+            + int(usage.get("cache_creation_input_tokens", 0)) * price_write) / 1e6
 
 
 def enabled() -> bool:
@@ -41,6 +58,17 @@ def _sdk():
     import anthropic
 
     return anthropic
+
+
+def _request_block(block: Any) -> Any:
+    """A response block as the SDK itself would send it back: plain JSON, so the agent's
+    state can be saved by a checkpointer (a reply can wait for the reader's approval) and
+    replayed unchanged, thinking blocks and their signatures included."""
+    dump = getattr(block, "model_dump", None)
+    if dump is None:
+        return block
+    return dump(exclude_unset=True, mode="json", by_alias=True,
+                exclude=getattr(block, "__api_exclude__", None))
 
 
 def to_claude(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -69,6 +97,12 @@ def to_claude(messages: list[dict]) -> tuple[str, list[dict]]:
             except ValueError:
                 pass
             pending_results.append(block)
+            continue
+        if role == "user" and pending_results:
+            # Text right after tool results joins their turn, after them: tool_result
+            # blocks must open the turn that follows the tool calls.
+            pending_results.append({"type": "text", "text": str(message.get("content") or "")})
+            flush()
             continue
         flush()
         if role == "assistant":
@@ -141,6 +175,7 @@ def check_key(key: str) -> str:
 
 class ClaudeProvider:
     name = "claude"
+    cloud = True   # each call costs the reader money: extra calls go through approval
 
     def __init__(self, model: str | None = None, effort: str = "medium", client=None,
                  api_key: str | None = None) -> None:
@@ -181,7 +216,7 @@ class ClaudeProvider:
         system, converted = to_claude(messages)
         request: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": max(max_tokens, 4096),  # room for adaptive thinking before the answer
+            "max_tokens": max(max_tokens, MIN_OUTPUT_TOKENS),  # room for thinking first
             "messages": converted,
             "output_config": {"effort": self.effort},
             # Stable prefix (tools, then system) cached across the agent's turns.
@@ -236,4 +271,4 @@ class ClaudeProvider:
                   "max_tokens": "max_tokens"}.get(response.stop_reason or "", "end_turn")
         return ChatResult(text=text, tool_calls=calls, usage=counts, stop_reason=reason,
                           model=response.model,
-                          raw=list(response.content))  # replayed unchanged next turn
+                          raw=[_request_block(block) for block in response.content])

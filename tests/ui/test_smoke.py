@@ -401,6 +401,86 @@ class SmokeTests(unittest.TestCase):
         # Leave the suite's data folder as it found it.
         httpx.put(f"{self.base}/api/settings", json={"highlightWords": True}, timeout=10)
 
+    def test_a_proposed_note_waits_for_approval_and_sends_the_reader_s_edit(self) -> None:
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+        self.open_app()
+        self.page.add_style_tag(content="#firstRun,#translateSetup,#engineSetup{display:none!important}")
+        doc_id = self.doc["id"]
+        cite = f"{doc_id}:2"
+        self.page.route("**/api/librarian", lambda route: route.fulfill(json={
+            "enabled": True, "installed": True, "ready": True, "reason": "", "provider": "local",
+            "providers": [{"id": "local", "name": "On this computer", "cloud": False}]}))
+        self.page.route("**/api/librarian/pending", lambda route: route.fulfill(json={"pending": []}))
+        self.page.route("**/api/librarian/ask", lambda route: route.fulfill(json={
+            "status": "needs_approval", "thread": "t1", "question": "q", "steps": [], "usage": {},
+            "approval": {"callId": "c1", "tool": "save_note",
+                         "arguments": {"cite": cite, "text": "Keeper climbs at dusk."},
+                         "preview": {"title": "Save a note on Cited", "book": "Cited",
+                                     "passage": "<img src=x onerror=alert(1)>", "note": "Keeper climbs at dusk."}}}))
+        sent = []
+
+        def approve(route):
+            sent.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(json={"status": "answered", "question": "q", "seconds": 0.5,
+                                "grounded": True, "answer": "Saved your note.", "citations": [],
+                                "ungrounded": [], "steps": [{"tool": "save_note", "error": None,
+                                "summary": "You approved: Save a note on Cited"}]})
+
+        self.page.route("**/api/librarian/approve", approve)
+        self.open_settings()
+        self.page.click("#setLibrarian")
+        self.page.wait_for_selector("#setLibrarian[aria-checked='true']")
+        self.page.locator("#settingsModal [data-close]").first.click()
+        self.page.wait_for_selector("#settingsModal", state="hidden")
+        self.page.click("#librarianBtn")
+        self.page.fill("#librarianInput", "Save a note about the keeper")
+        self.page.click("#librarianAsk")
+        self.page.wait_for_selector("#librarianApproval:not([hidden])")
+        self.assertIn("Save a note on Cited", self.page.text_content("#librarianApproval") or "")
+        self.assertEqual(0, self.page.locator("#librarianApproval img").count(),
+                         "book text is shown as text, never as markup")
+        self.assertEqual([], sent, "nothing is sent before the reader decides")
+        self.page.fill("#librarianApproval textarea", "My own words.")
+        self.page.click("#librarianApproval .btn-primary")
+        self.page.wait_for_selector("#librarianResult:not([hidden])")
+        self.assertEqual([{"thread": "t1", "decision": "approve",
+                           "arguments": {"cite": cite, "text": "My own words."}}], sent)
+        self.assertTrue(self.page.locator("#librarianApproval").is_hidden())
+        self.assertIn("Saved your note.", self.page.text_content("#librarianAnswer") or "")
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+
+    def test_a_reviewed_translation_shows_the_draft_and_what_to_check(self) -> None:
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+        self.open_app()
+        self.page.add_style_tag(content="#firstRun,#translateSetup,#engineSetup{display:none!important}")
+        self.page.route("**/api/librarian", lambda route: route.fulfill(json={
+            "enabled": True, "installed": True, "ready": True, "reason": "", "provider": "local",
+            "providers": [{"id": "local", "name": "On this computer", "cloud": False}]}))
+        self.page.route("**/api/librarian/pending", lambda route: route.fulfill(json={"pending": []}))
+        self.page.route("**/api/librarian/ask", lambda route: route.fulfill(json={
+            "status": "answered", "question": "q", "seconds": 2, "grounded": True,
+            "answer": "Here is the translation.", "citations": [], "ungrounded": [], "steps": [],
+            "reviews": [{"cite": "x:0", "targetLang": "es", "glossary": None, "needsHuman": True,
+                         "reviewComplete": True, "draft": "Pagó <b>1.520</b> libras.",
+                         "issues": [{"type": "number", "span": "1.520", "severity": "high",
+                                     "suggestion": "The source says 1,250.", "confidence": 0.7,
+                                     "glossary_term": None, "source": "check"}]}]}))
+        self.open_settings()
+        self.page.click("#setLibrarian")
+        self.page.wait_for_selector("#setLibrarian[aria-checked='true']")
+        self.page.locator("#settingsModal [data-close]").first.click()
+        self.page.wait_for_selector("#settingsModal", state="hidden")
+        self.page.click("#librarianBtn")
+        self.page.fill("#librarianInput", "Translate the ledger line")
+        self.page.click("#librarianAsk")
+        self.page.wait_for_selector("#librarianResult:not([hidden])")
+        text = self.page.text_content("#librarianAnswer") or ""
+        self.assertIn("Pagó <b>1.520</b> libras.", text, "the draft is shown as text")
+        self.assertEqual(0, self.page.locator("#librarianAnswer .librarian-draft b").count())
+        self.assertIn("for you to check", text)
+        self.assertIn("The source says 1,250.", text)
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+
     def test_the_librarian_is_off_then_answers_with_a_citation_that_opens_the_book(self) -> None:
         # Only this test's own setting: the server is shared by the whole suite, and a
         # changed first-run setting here would put a setup card over later tests.

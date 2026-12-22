@@ -233,7 +233,7 @@ def doc_file(doc_id: str) -> Path | None:
 
 #: `PRAGMA user_version` after init. Each step in `_MIGRATIONS` brings a library
 #: from version N-1 to N; a library is never downgraded.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _migrate_1(conn: sqlite3.Connection) -> None:
@@ -251,7 +251,58 @@ def _migrate_1(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE docs ADD COLUMN {name} {ddl}")
 
 
-_MIGRATIONS = {1: _migrate_1}
+#: The tables `_migrate_2` adds (murmur/notes.py).
+_NOTES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS notes (
+    id      TEXT PRIMARY KEY,
+    doc_id  TEXT NOT NULL,
+    unit    INTEGER NOT NULL,
+    text    TEXT NOT NULL,
+    created REAL NOT NULL,
+    source  TEXT NOT NULL DEFAULT 'reader'
+);
+CREATE INDEX IF NOT EXISTS notes_doc ON notes(doc_id);
+CREATE TABLE IF NOT EXISTS cards (
+    id      TEXT PRIMARY KEY,
+    deck    TEXT NOT NULL,
+    doc_id  TEXT,
+    unit    INTEGER,
+    front   TEXT NOT NULL,
+    back    TEXT NOT NULL,
+    created REAL NOT NULL,
+    source  TEXT NOT NULL DEFAULT 'reader'
+);
+CREATE TABLE IF NOT EXISTS glossaries (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    source_lang TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    created     REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS glossary_terms (
+    glossary_id TEXT NOT NULL,
+    term        TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    critical    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (glossary_id, term COLLATE NOCASE)
+);
+"""
+
+
+def _migrate_2(conn: sqlite3.Connection) -> None:
+    """Notes, flashcards and translation glossaries (murmur/notes.py, docs/LIBRARIAN.md).
+
+    Idempotent like every step: a library that already has the tables keeps them.
+    One statement at a time rather than `executescript`, which commits whatever is
+    pending before it runs.
+    """
+    for statement in _NOTES_SCHEMA.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
+_MIGRATIONS = {1: _migrate_1, 2: _migrate_2}
 
 
 def init() -> None:
@@ -427,6 +478,10 @@ def delete_doc(doc_id: str) -> bool:
     with _db() as conn:
         row = conn.execute("SELECT file FROM docs WHERE id = ?", (doc_id,)).fetchone()
         cur = conn.execute("DELETE FROM docs WHERE id = ?", (doc_id,))
+        # Notes and flashcards made from the book go with it, in the same transaction:
+        # nothing is left pointing at a document that no longer exists.
+        conn.execute("DELETE FROM notes WHERE doc_id = ?", (doc_id,))
+        conn.execute("DELETE FROM cards WHERE doc_id = ?", (doc_id,))
     if cur.rowcount > 0:
         if row and row["file"]:
             (config.FILES_DIR / row["file"]).unlink(missing_ok=True)
