@@ -85,6 +85,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "highlightWords": True,
     # The Librarian panel (docs/LIBRARIAN.md) ships off until the reader turns it on.
     "librarianEnabled": False,
+    # "local" (the model server on this computer) or a cloud provider in apikeys.PROVIDERS.
+    "librarianProvider": "local",
+    # Cloud providers the reader agreed to send questions and passages to (the notice).
+    "librarianCloudConsent": [],
     "filmQuality": "high",
     "polishStills": True,
     # Face repair is a separate switch because it can redraw a face into someone

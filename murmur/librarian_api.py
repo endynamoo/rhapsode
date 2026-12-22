@@ -1,28 +1,67 @@
-"""Librarian routes (docs/LIBRARIAN.md). Phase 1: ask a question, get a cited answer.
+"""Librarian routes (docs/LIBRARIAN.md).
 
-`GET /api/librarian` says whether the panel is on and ready. `POST /api/librarian/ask`
-runs the agent with the local model. Both answer 404 while the Settings switch is
-off, so a reader who never turned it on has no new surface at all.
+* `GET /api/librarian`: whether the panel is on, which model answers (local or a cloud
+  provider), and per provider whether a key is saved and the notice was accepted. Never
+  the key.
+* `POST /api/librarian/ask`: run the agent.
+* `POST /api/librarian/key`, `DELETE /api/librarian/key`, `POST /api/librarian/consent`:
+  only from this computer. A key goes to the OS keychain after the provider accepts it.
+
+Asking answers 404 while Settings > Librarian is off. The key and consent routes work
+while it is off, so the reader can set a provider up before turning the panel on. Local or cloud is the reader's choice (decision 5): the
+default is local, and nothing is sent to a cloud provider until the reader has saved a
+key for it and accepted the notice.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import librarian
+from . import access, apikeys, deps, librarian, store
 
 router = APIRouter()
+
+NOTICE = ("With {name}, your question and the passages the Librarian reads from your books "
+          "are sent to {name} to write the answer. Reading, translation and search stay on "
+          "this computer. Choose \u201cOn this computer\u201d to keep everything local.")
 
 
 class AskIn(BaseModel):
     question: str = Field(..., max_length=2000)
 
 
-def _provider():
-    """The local model; Claude instead when a developer sets MURMUR_DEV_CLAUDE=1."""
+class ConsentIn(BaseModel):
+    provider: str = Field(..., max_length=32)
+
+
+def _settings() -> dict:
+    return store.get_settings()
+
+
+def _cloud_ready(provider: str, settings: dict) -> bool:
+    return (provider in apikeys.PROVIDERS
+            and provider in (settings.get("librarianCloudConsent") or [])
+            and apikeys.has(provider))
+
+
+def _provider(local_caller: bool = True):
+    """The model that answers: the reader's cloud choice when it is fully set up, a
+    developer's MURMUR_DEV_CLAUDE=1, or the model server on this computer.
+
+    Another device (the remote-access link) always gets the local model: the cloud key
+    and its bill belong to this computer's owner, and the link only grants reading.
+    """
     from .llm import claude
     from .llm.provider import LocalProvider
 
+    if not local_caller:
+        return LocalProvider()
+    settings = _settings()
+    choice = settings.get("librarianProvider") or "local"
+    if choice == "claude" and _cloud_ready("claude", settings):
+        return claude.ClaudeProvider(api_key=apikeys.get("claude"))
     if claude.enabled():
         return claude.ClaudeProvider()
     return LocalProvider()
@@ -33,35 +72,124 @@ def _require_enabled() -> None:
         raise HTTPException(status_code=404, detail="The Librarian is turned off in Settings.")
 
 
+def _known(provider: str) -> dict:
+    spec = apikeys.PROVIDERS.get(provider)
+    if spec is None:
+        raise HTTPException(status_code=400, detail="Unknown provider.")
+    return spec
+
+
 @router.get("/api/librarian")
-def librarian_status() -> dict:
+def librarian_status(request: Request) -> dict:
     on = librarian.enabled()
-    ready = bool(on and _provider().available())
-    return {
-        "enabled": on,
-        "installed": librarian.installed(),
-        "ready": ready,
-        "reason": "" if ready or not on else
-        "No model server is running on this computer. Start one, or set up translation's "
-        "on-device model in Settings.",
-    }
+    settings = _settings()
+    choice = settings.get("librarianProvider") or "local"
+    consented = settings.get("librarianCloudConsent") or []
+    providers = [{"id": "local", "name": "On this computer", "cloud": False}]
+    for key, spec in apikeys.PROVIDERS.items():
+        providers.append({"id": key, "name": spec["name"], "cloud": True,
+                          "hasKey": apikeys.has(key), "consented": key in consented,
+                          "where": spec["where"],
+                          "notice": NOTICE.format(name=spec["name"])})
+    answering = _provider(access.is_local(request))
+    ready = bool(on and answering.available())
+    reason = ""
+    if on and not ready:
+        reason = ("Finish setting up the cloud provider in Settings, or choose \u201cOn this "
+                  "computer\u201d." if choice != "local" else
+                  "No model server is running on this computer. Start one, or choose a cloud "
+                  "provider in Settings.")
+    # Which model really answers. Differs from `provider` only in developer mode
+    # (MURMUR_DEV_CLAUDE=1), which the panel then says plainly.
+    developer = answering.name == "claude" and choice != "claude"
+    return {"enabled": on, "installed": librarian.installed(), "ready": ready,
+            "reason": reason, "provider": choice, "providers": providers,
+            "answering": answering.name, "developerMode": developer}
 
 
 @router.post("/api/librarian/ask")
-def librarian_ask(payload: AskIn) -> dict:
+def librarian_ask(payload: AskIn, request: Request) -> dict:
     """A plain `def`: the agent makes several model calls, so it runs in the thread pool."""
     _require_enabled()
-    provider = _provider()
+    provider = _provider(access.is_local(request))
     if not provider.available():
         raise HTTPException(status_code=503, detail=(
-            "No model server is running on this computer. Start one, or set up "
-            "translation's on-device model in Settings."))
+            "No model is ready. Start a model server on this computer, or finish setting up "
+            "a cloud provider in Settings."))
     from .librarian import agent
     from .llm.openai_compat import TransportError
 
     try:
-        return agent.ask(payload.question, provider)
+        result = agent.ask(payload.question, provider)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except TransportError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    result["provider"] = provider.name
+    return result
+
+
+MAX_KEY_BODY = 4096
+_BAD_KEY_REQUEST = "Send the provider and the key."
+
+
+async def _key_body(request: Request) -> tuple[str, str]:
+    """(provider, key) from the request, parsed here rather than by a pydantic model:
+    a validation error would echo the submitted key back in the 422 response."""
+    raw = await request.body()
+    if len(raw) > MAX_KEY_BODY:
+        raise HTTPException(status_code=400, detail=_BAD_KEY_REQUEST)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=_BAD_KEY_REQUEST) from None
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail=_BAD_KEY_REQUEST)
+    provider, key = data.get("provider"), data.get("key")
+    if not isinstance(provider, str) or not isinstance(key, str):
+        raise HTTPException(status_code=400, detail=_BAD_KEY_REQUEST)
+    return provider, key
+
+
+@router.post("/api/librarian/key", dependencies=[Depends(deps.require_local)])
+def save_key(body: tuple[str, str] = Depends(_key_body)) -> dict:
+    """Check the key with the provider (a free call), then keep it in the OS keychain."""
+    provider_id, raw_key = body
+    spec = _known(provider_id)
+    key = raw_key.strip()
+    if not apikeys.looks_valid(provider_id, key):
+        raise HTTPException(status_code=400,
+                            detail=f"That does not look like a {spec['name']} API key.")
+    from .llm import claude
+
+    problem = claude.check_key(key)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    try:
+        apikeys.save(provider_id, key)
+    except apikeys.KeyStoreError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
+    return {"provider": provider_id, "hasKey": True}
+
+
+@router.delete("/api/librarian/key", dependencies=[Depends(deps.require_local)])
+def delete_key(provider: str) -> dict:
+    _known(provider)
+    apikeys.delete(provider)
+    settings = _settings()
+    patch: dict = {"librarianCloudConsent":
+                   [p for p in settings.get("librarianCloudConsent") or [] if p != provider]}
+    if settings.get("librarianProvider") == provider:
+        patch["librarianProvider"] = "local"  # never left pointing at a provider with no key
+    store.set_settings(patch)
+    return {"provider": provider, "hasKey": False}
+
+
+@router.post("/api/librarian/consent", dependencies=[Depends(deps.require_local)])
+def give_consent(payload: ConsentIn) -> dict:
+    _known(payload.provider)
+    consented = list(_settings().get("librarianCloudConsent") or [])
+    if payload.provider not in consented:
+        consented.append(payload.provider)
+    store.set_settings({"librarianCloudConsent": consented})
+    return {"provider": payload.provider, "consented": True}

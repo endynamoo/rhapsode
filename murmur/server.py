@@ -11,6 +11,7 @@ import contextlib
 import threading
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -120,6 +121,15 @@ async def access_guard(request: Request, call_next):
         {"detail": "Rhapsode is private. Open the link containing ?token=… to continue."},
         status_code=401,
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422s without the submitted values. FastAPI's default puts each bad field's input in
+    the response, which echoed an API key pasted twice into the Librarian's key field."""
+    detail = [{key: value for key, value in error.items() if key not in {"input", "ctx", "url"}}
+              for error in exc.errors()]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 # ---------------------------------------------------------------- startup

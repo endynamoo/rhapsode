@@ -413,7 +413,8 @@ class SmokeTests(unittest.TestCase):
         doc_id = self.doc["id"]
         # The real agent needs a model server; the panel's job is to render what it says.
         self.page.route("**/api/librarian", lambda route: route.fulfill(json={
-            "enabled": True, "installed": True, "ready": True, "reason": ""}))
+            "enabled": True, "installed": True, "ready": True, "reason": "", "provider": "local",
+            "providers": [{"id": "local", "name": "On this computer", "cloud": False}]}))
         self.page.route("**/api/librarian/ask", lambda route: route.fulfill(json={
             "question": "q", "seconds": 1.2, "grounded": False,
             "answer": f"It opens the book [{doc_id}:2] and not [ffffffffffff:9].",
@@ -442,6 +443,40 @@ class SmokeTests(unittest.TestCase):
         self.page.wait_for_selector("#librarianModal", state="hidden")
         self.page.wait_for_selector("#reader .unit, #reader p")
         httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+
+    def test_choosing_cloud_shows_the_notice_and_never_keeps_the_key_in_the_page(self) -> None:
+        key = "sk-ant-api03-" + "Z" * 40 + "-ui-marker"
+        state = {"hasKey": False, "consented": False}
+
+        def status(route):
+            route.fulfill(json={
+                "enabled": True, "installed": True, "ready": False, "reason": "", "provider": "local",
+                "providers": [
+                    {"id": "local", "name": "On this computer", "cloud": False},
+                    {"id": "claude", "name": "Claude (Anthropic)", "cloud": True,
+                     "hasKey": state["hasKey"], "consented": state["consented"],
+                     "where": "console.anthropic.com > API keys",
+                     "notice": "With Claude, your question and the passages are sent to Claude."},
+                ]})
+
+        def save(route):
+            state["hasKey"] = True
+            route.fulfill(json={"provider": "claude", "hasKey": True})
+
+        self.page.route("**/api/librarian", status)
+        self.page.route("**/api/librarian/key", save)
+        self.open_app()
+        self.page.add_style_tag(content="#firstRun,#translateSetup,#engineSetup{display:none!important}")
+        self.open_settings()
+        self.page.select_option("#librarianProvider", "claude")
+        self.page.wait_for_selector("#librarianCloud:not([hidden])")
+        self.assertIn("passages", self.page.text_content("#librarianNotice") or "")
+        self.page.fill("#librarianKey", key)
+        self.page.click("#librarianKeySave")
+        self.page.wait_for_selector("#librarianConsent:not([hidden])")
+        self.assertEqual("", self.page.input_value("#librarianKey"), "the key field is cleared")
+        self.assertNotIn(key, self.page.content(), "the key is nowhere in the page")
+        self.assertIn("keychain", self.page.text_content("#librarianKeyState") or "")
 
     def test_the_mark_is_on_the_page_before_the_voice_starts(self) -> None:
         # At a sentence boundary the clip used to start playing and the mark only

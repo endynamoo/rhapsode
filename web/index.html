@@ -449,6 +449,27 @@
         <div><label>Librarian</label><p>Ask questions about your books and get answers that cite the page. Uses the model server on this computer.</p></div>
         <button class="switch" id="setLibrarian" role="switch" aria-checked="false" aria-label="Turn on the Librarian"><i></i></button>
       </div>
+      <div class="setting librarian-setup" id="librarianSetup">
+        <div>
+          <label for="librarianProvider">Librarian model</label>
+          <p>Your choice: keep everything on this computer, or use a cloud AI for better answers.</p>
+        </div>
+        <select class="field" id="librarianProvider" aria-label="Librarian model">
+          <option value="local">On this computer (private, less accurate)</option>
+        </select>
+      </div>
+      <div class="librarian-cloud" id="librarianCloud" hidden>
+        <p class="librarian-cloud-notice" id="librarianNotice"></p>
+        <div class="librarian-key-row">
+          <input class="field" id="librarianKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key" aria-label="API key">
+          <button class="btn-ghost" id="librarianKeySave" type="button">Save key</button>
+        </div>
+        <p class="librarian-key-state" id="librarianKeyState" role="status" aria-live="polite"></p>
+        <div class="librarian-cloud-actions">
+          <button class="btn-primary" id="librarianConsent" type="button" hidden>I understand, use it</button>
+          <button class="btn-ghost" id="librarianKeyRemove" type="button" hidden>Remove key</button>
+        </div>
+      </div>
       <div class="setting">
         <div><label>Remote access</label><p id="remoteStatus">Off — this device only</p></div>
         <button class="switch" id="setRemote" role="switch" aria-checked="false" aria-label="Allow other devices"><i></i></button>

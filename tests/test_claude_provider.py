@@ -59,10 +59,11 @@ class GatingTests(unittest.TestCase):
 
     def test_the_librarian_uses_the_local_model_by_default(self) -> None:
         from murmur import librarian_api
+        from tests.test_search import temp_home
 
-        with mock.patch.dict(os.environ, {"MURMUR_DEV_CLAUDE": ""}):
+        with temp_home(), mock.patch.dict(os.environ, {"MURMUR_DEV_CLAUDE": ""}):
             self.assertEqual("local", librarian_api._provider().name)
-        with mock.patch.dict(os.environ, {"MURMUR_DEV_CLAUDE": "1"}):
+        with temp_home(), mock.patch.dict(os.environ, {"MURMUR_DEV_CLAUDE": "1"}):
             self.assertEqual("claude", librarian_api._provider().name)
 
 

@@ -1,9 +1,11 @@
-"""Claude provider: developer-only (docs/LIBRARIAN.md section 13, decision 2).
+"""Claude provider (docs/LIBRARIAN.md decisions 2 and 5).
 
-Active only with `MURMUR_DEV_CLAUDE=1`. It is not offered to readers until key
-handling (keychain storage, nothing in logs, traces or exports) has its own security
-review, so it reads credentials the SDK's standard way: `ant auth login`, or
-`ANTHROPIC_API_KEY` in the developer's environment. It never stores a key.
+Two ways in:
+
+* A reader who chose Claude in Settings, saved a key (kept in the OS keychain by
+  murmur.apikeys) and accepted the notice: the key is passed in here and nowhere else.
+* A developer with `MURMUR_DEV_CLAUDE=1`: the SDK's standard credentials
+  (`ant auth login` or `ANTHROPIC_API_KEY`). This module never stores a key.
 
 The agent keeps its history in the OpenAI shape the local provider speaks. This
 module converts it to the Messages API shape on every call:
@@ -112,16 +114,47 @@ def _claude_tools(tools: list[dict]) -> list[dict]:
             for tool in tools]
 
 
+def check_key(key: str) -> str:
+    """"" when Anthropic accepts the key, else what to tell the reader. Free: lists models.
+
+    The messages never repeat the key.
+    """
+    try:
+        anthropic = _sdk()
+    except ImportError:
+        return "Claude needs the optional `anthropic` package (requirements-agents.txt)."
+    try:
+        anthropic.Anthropic(api_key=key, max_retries=1, timeout=20.0).models.list(limit=1)
+    except anthropic.AuthenticationError:
+        return "Anthropic did not accept that key."
+    except anthropic.PermissionDeniedError:
+        return "That key is not allowed to use the API."
+    except anthropic.APIConnectionError:
+        return "Anthropic could not be reached; check the internet connection and try again."
+    except anthropic.APIStatusError as exc:
+        return f"Anthropic answered {exc.status_code} while checking the key."
+    except Exception as exc:  # noqa: BLE001 - never a traceback (or a key) in the log
+        return f"The key could not be checked ({exc.__class__.__name__})."
+    return ""
+
+
 class ClaudeProvider:
     name = "claude"
 
-    def __init__(self, model: str | None = None, effort: str = "medium", client=None) -> None:
+    def __init__(self, model: str | None = None, effort: str = "medium", client=None,
+                 api_key: str | None = None) -> None:
         self.model = model or os.environ.get("MURMUR_CLAUDE_MODEL", "").strip() or DEFAULT_MODEL
         self.effort = effort
         self._client = client
+        # A reader's key from the OS keychain (librarian_api). Held only on this object,
+        # handed to the SDK, never logged or returned. None: the developer's own sign-in.
+        self._api_key = api_key
+
+    def __repr__(self) -> str:  # never let a key reach a log through repr()
+        return f"ClaudeProvider(model={self.model!r}, key={'set' if self._api_key else 'none'})"
 
     def available(self) -> bool:
-        if not enabled():
+        if not (self._api_key or enabled()):
             return False
         try:
             _sdk()
@@ -132,7 +165,8 @@ class ClaudeProvider:
     def client(self):
         if self._client is None:
             # Zero-argument client: ANTHROPIC_API_KEY, or the `ant auth login` profile.
-            self._client = _sdk().Anthropic()
+            self._client = (_sdk().Anthropic(api_key=self._api_key) if self._api_key
+                            else _sdk().Anthropic())
         return self._client
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, *,
@@ -157,17 +191,23 @@ class ClaudeProvider:
             request["tools"] = _claude_tools(tools)
         try:
             response = self.client().beta.messages.create(**request)
-        except anthropic.AuthenticationError as exc:
-            raise TransportError("Claude has no valid credentials here. Run `ant auth login`, "
-                                 "or set ANTHROPIC_API_KEY.", status=401) from exc
+        except anthropic.AuthenticationError:
+            if self._api_key:
+                raise TransportError("Anthropic rejected the saved key. Replace it in "
+                                     "Settings > Librarian model.", status=401) from None
+            raise TransportError("Claude has no valid credentials here (developer mode: "
+                                 "`ant auth login`).", status=401) from None
         except anthropic.RateLimitError as exc:
             raise TransportError("Claude is rate limited right now; try again shortly.",
                                  status=429) from exc
         except anthropic.APIStatusError as exc:
             raise TransportError(f"Claude said {exc.status_code}: {exc.message}",
                                  status=exc.status_code) from exc
-        except anthropic.APIConnectionError as exc:
-            raise TransportError(f"Claude could not be reached: {exc}") from exc
+        except anthropic.APIConnectionError:
+            raise TransportError("Claude could not be reached; check the internet "
+                                 "connection.") from None
+        except Exception as exc:  # noqa: BLE001 - e.g. a response the SDK could not parse
+            raise TransportError(f"Claude's answer could not be read ({exc.__class__.__name__}).") from None
 
         usage = response.usage
         counts = {
