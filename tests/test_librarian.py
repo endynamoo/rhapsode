@@ -148,6 +148,10 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(all(names == offered[0] for names in offered), offered)
         self.assertEqual("Out of searches.", result["answer"])
 
+    def test_the_prompt_asks_for_plain_text(self) -> None:
+        """The panel shows text as written: Markdown showed as stray asterisks (demo run)."""
+        self.assertIn("without Markdown", agent.SYSTEM)
+
     def test_every_request_repeats_the_previous_one_before_adding(self) -> None:
         """Claude refuses a replayed thinking block when anything before it changed or is
         missing: each request must be the previous one plus new messages, never edited."""
