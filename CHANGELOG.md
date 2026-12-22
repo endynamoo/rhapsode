@@ -28,6 +28,18 @@ phrased for a user, not for a diff reader.
   earlier setup are checked, not downloaded again, when they are the same files. A Mac whose
   stills engine predates this change needs `scripts/setup_flux.sh` run once more.
 
+### Fixed
+
+- **Every download now brings its licence, and the app links it:** the voice, the search
+  model, the three stills detectors and the translation engine each save their full licence
+  text beside the files, pinned by revision and checksum like the weights, and every download
+  card in Settings and on first start has a link to it. Before, only the translation model
+  fetched one, a failed fetch was ignored, and the search model wrote just the word
+  "Apache-2.0". A licence that cannot be fetched now fails the download, and weights installed
+  before this show "licence missing" until a download fetches it. `THIRD_PARTY.md` now names
+  YuNet's licence as MIT, the licence of the file the app downloads, and lists where each
+  text comes from (#169, S9).
+
 ## [0.4.0-beta] - 2026-12-22
 
 The Librarian: ask a question about your books and get a short answer in which every claim

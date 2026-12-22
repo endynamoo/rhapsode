@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, download
+from . import config, download, licences
 
 MODEL_ID = "Xenova/all-MiniLM-L6-v2"
 MODEL_NAME = "all-MiniLM-L6-v2"
@@ -47,6 +47,8 @@ FILES = {
                        "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
 }
 META_FILE = "model.json"
+#: The licence text, saved beside the weights (see licences.MINILM for its source).
+LICENCE_FILE = "LICENSE"
 
 # MiniLM's BERT-style special ids. Read from the tokenizer when present; these
 # are the values the shipped vocabulary uses and the fallback if it is odd.
@@ -74,6 +76,14 @@ def folder() -> Path:
 def _file_paths() -> dict[str, Path]:
     base = folder()
     return {name: base / name for name in FILES}
+
+
+def licence_path() -> Path:
+    return folder() / LICENCE_FILE
+
+
+def licence_present() -> bool:
+    return licences.verified(licences.MINILM, licence_path())
 
 
 def files_present() -> bool:
@@ -112,6 +122,8 @@ def status() -> dict:
             "state": state,
             "model": MODEL_NAME,
             "license": MODEL_LICENSE,
+            "licence": licences.describe("search", licences.MINILM, licence_path(),
+                                         needed=present),
             "dim": DIM,
             "path": str(folder()),
             "bytes": total,
@@ -127,7 +139,7 @@ def start_download() -> dict:
     if not enabled():
         raise RuntimeError("Semantic search is disabled (MURMUR_SEMANTIC=off).")
     with _lock:
-        if files_present():
+        if files_present() and licence_present():
             _download["state"] = "idle"
             return status()
         thread = _download.get("thread")
@@ -144,7 +156,8 @@ def _download_files() -> None:
     """Stream each file to `<name>.part`, then rename it into place.
 
     A half-written file can never be mistaken for a usable model, and a crash
-    mid-download leaves only a `.part` file behind.
+    mid-download leaves only a `.part` file behind. The licence text is fetched first
+    and its failure fails the download (state "error"), never a quiet success.
     """
     paths = _file_paths()
     base = folder()
@@ -152,6 +165,7 @@ def _download_files() -> None:
     done = 0
     try:
         base.mkdir(parents=True, exist_ok=True)
+        licences.ensure(licences.MINILM, licence_path())
         for name, (remote, size, sha) in FILES.items():
             target = paths[name]
             if target.is_file() and target.stat().st_size > 0:
@@ -173,6 +187,8 @@ def _download_files() -> None:
                     "file": "model.onnx",
                     "format": "onnx int8 (onnxruntime, CPU)",
                     "license": MODEL_LICENSE,
+                    "licenseFile": LICENCE_FILE,
+                    "licenseSource": licences.MINILM.url,
                     "files": [remote for remote, _, _ in FILES.values()],
                     "url": _BASE_URL,
                     "downloaded": time.time(),
@@ -186,7 +202,7 @@ def _download_files() -> None:
         # A load that failed before (on missing or broken files) is not the answer now.
         reset()
     except Exception as exc:  # network, disk, HTTP status
-        for path in paths.values():
+        for path in [*paths.values(), licence_path()]:
             path.with_name(path.name + ".part").unlink(missing_ok=True)
         with _lock:
             _download.update(state="error", error=f"Model download failed: {exc}")

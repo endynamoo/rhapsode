@@ -111,7 +111,7 @@ Weights are downloaded separately and are not bundled.
 Setup: `./scripts/setup_flux.sh` on macOS, `scripts\setup_image.ps1` on Windows and
 Linux. The app itself never imports torch.
 
-## Model weights (downloaded at runtime, Apache-2.0 throughout)
+## Model weights (downloaded at runtime, Apache-2.0 and MIT)
 
 | Model | Source | License |
 | --- | --- | --- |
@@ -120,13 +120,46 @@ Linux. The app itself never imports torch.
 | FLUX.2 [klein] 4B Q4_K_M (GGUF) | `unsloth/FLUX.2-klein-4B-GGUF` | Apache-2.0 |
 | Qwen3 text encoder used by FLUX.2 | downloaded with the pipeline | Apache-2.0 |
 | all-MiniLM-L6-v2, int8 ONNX | `Xenova/all-MiniLM-L6-v2` | Apache-2.0 |
-| YuNet face detector (`yunet.onnx`) | `bukuroo/YuNet-ONNX` (upstream `opencv/opencv_zoo`) | Apache-2.0 |
-| RTMDet person detector (`rtmdet-n-person.onnx`) | `bukuroo/RTMDet-ONNX` (upstream `opencv/opencv_zoo`) | Apache-2.0 |
-| RTMPose (`rtmpose-m.onnx`) | `bukuroo/RTMPose-ONNX` (upstream `opencv/opencv_zoo`) | Apache-2.0 |
+| YuNet face detector (`yunet.onnx`) | `bukuroo/YuNet-ONNX` (the file is `opencv/opencv_zoo`'s `face_detection_yunet_2023mar.onnx`) | MIT (the `bukuroo` card says Apache-2.0; see below) |
+| RTMDet person detector (`rtmdet-n-person.onnx`) | `bukuroo/RTMDet-ONNX` (upstream `open-mmlab/mmpose`, RTMPose project) | Apache-2.0 |
+| RTMPose (`rtmpose-m.onnx`) | `bukuroo/RTMPose-ONNX` (upstream `open-mmlab/mmpose`) | Apache-2.0 |
 
 Rhapsode downloads them into its own data directory. It does not ship them inside
 the source tree; a bundle that includes them is redistributing the models and must
 follow their terms.
+
+### The licence text that travels with each download
+
+Every model the app downloads gets its full licence text saved beside it, pinned by
+revision and SHA-256 like the weights (`murmur/licences.py`), and each download card in
+the app links it. A licence that cannot be fetched fails the download, or - for weights
+installed before this existed - shows as "licence missing"; it is never reported as done.
+
+| Saved as | Text from (pinned) | SHA-256 |
+| --- | --- | --- |
+| `models/kokoro-v1.0.LICENSE` | `hexgrad/kokoro` `LICENSE` @ `c5a6658a43c3` | `c71d239d…` |
+| `models/minilm-l6-v2/LICENSE` | `huggingface/sentence-transformers` `LICENSE` @ `8df3ee501553` | `624b030f…` |
+| `models/polish/yunet.LICENSE` | `opencv/opencv_zoo` `models/face_detection_yunet/LICENSE` @ `bfac311b2b30` | `c83b8120…` |
+| `models/polish/rtmdet-n-person.LICENSE`, `rtmpose-m.LICENSE` | `open-mmlab/mmpose` `LICENSE` @ `3df883e15ba0` | `aa2c6f34…` |
+| `models/localmt/models/<variant>/LICENSE` | the Qwen GGUF repository's own `LICENSE` at the pinned revision | `832dd9e0…` |
+| `models/localmt/llama.cpp.LICENSE` | `ggml-org/llama.cpp` `LICENSE` @ `d35dc4d9e682` (tag `b12676`) | `94f29bbe…` |
+
+Only the Qwen repositories carry a licence file of their own. For the others the text is
+**inherited from the upstream project**, because the repository the file is fetched from
+has none:
+
+- **Kokoro-82M**: the weights come from a `kokoro-onnx` release (that repository's MIT
+  licence covers its code); `hexgrad/Kokoro-82M` declares Apache-2.0 without a LICENSE
+  file, so the text is `hexgrad/kokoro`'s.
+- **all-MiniLM-L6-v2**: `Xenova/all-MiniLM-L6-v2` and `sentence-transformers/all-MiniLM-L6-v2`
+  both declare Apache-2.0 without a LICENSE file; the text is the sentence-transformers
+  project's.
+- **YuNet**: `bukuroo/YuNet-ONNX` declares Apache-2.0 without a LICENSE file. Its
+  `yunet.onnx` has the same SHA-256 as `opencv_zoo`'s `face_detection_yunet_2023mar.onnx`,
+  and that directory is MIT (Copyright (c) 2020 Shiqi Yu), so the MIT text is what is kept
+  beside it. MIT permits relicensing a copy, but its notice has to travel with it either way.
+- **RTMDet, RTMPose**: the `bukuroo` exports declare Apache-2.0 without a LICENSE file; the
+  models are OpenMMLab's RTMPose project, and the text is `mmpose`'s.
 
 ## Build and release tools
 
@@ -213,8 +246,9 @@ fetches these and nothing else:
 
 Both licences are permissive, so no source offer is involved here (see
 [`licenses/SOURCES.md`](licenses/SOURCES.md) for the copyleft components that are in
-the installer). The model's own Apache-2.0 `LICENSE` is fetched beside the weights so
-the attribution travels with the file.
+the installer). The model's own Apache-2.0 `LICENSE` is fetched beside the weights, and
+llama.cpp's MIT `LICENSE` beside the runtime, so the attribution travels with the files;
+a licence that cannot be fetched fails the download.
 
 Qwen2.5-**3B** is deliberately not offered: it ships under the Qwen Research Licence,
 which is not compatible with redistributing this app. The measured alternative was a

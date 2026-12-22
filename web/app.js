@@ -259,6 +259,7 @@ async function prepareFirstRun(force = false) {
   try {
     const health = await api('/api/health');
     const gate = health.firstRun || {};
+    paintLicence('voice', health.modelLicence);
     if (health.modelReady) {
       state.firstRunDone = true;
       hideFirstRun();
@@ -301,6 +302,13 @@ function pollFirstRun() {
       return;
     }
     const download = status.state || {};
+    paintLicence('voice', status.licence);
+    // An error first: the licence is fetched before the weights, and a download whose
+    // licence failed is a failed download, not "ready".
+    if (download.error) {
+      firstRunFailed(download.error);
+      return;
+    }
     if (status.ready) {
       setFirstRunProgress(100);
       $('#firstRunDetail').textContent = 'Ready.';
@@ -308,10 +316,6 @@ function pollFirstRun() {
       await loadVoices();
       toast('Your voice is ready');
       setTimeout(hideFirstRun, 600);
-      return;
-    }
-    if (download.error) {
-      firstRunFailed(download.error);
       return;
     }
     const progress = download.progress || {};
@@ -518,6 +522,40 @@ async function prepareEngine(showCard) {
   }
 }
 
+// ---------------------------------------------------------------- licences
+
+/* Every download card links the licence delivered beside its files (review item S9).
+   The status routes describe each one: before anything is downloaded the link opens the
+   pinned source; afterwards it opens the copy on this computer (/api/licences/<key>);
+   files on disk without their licence say "missing" instead of linking nothing. */
+function describeLicence(link, licence) {
+  link.href = licence.present ? licence.url : licence.source;
+  link.textContent = licence.missing
+    ? `${licence.component} licence missing (${licence.name})`
+    : `${licence.component} licence (${licence.name})`;
+  link.classList.toggle('missing', !!licence.missing);
+  link.title = licence.missing
+    ? 'The licence text was not downloaded; this opens its source'
+    : (licence.present ? licence.path : licence.source);
+}
+
+function paintLicence(key, licence) {
+  if (!licence || !licence.name) return;  // keep the static link until there is news
+  document.querySelectorAll(`.licence-link[data-licence="${key}"]`)
+    .forEach((link) => describeLicence(link, licence));
+}
+
+/* For cards built in script (the search note). */
+function licenceLink(licence) {
+  const link = document.createElement('a');
+  link.className = 'licence-link';
+  link.dataset.licence = licence.key;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  describeLicence(link, licence);
+  return link;
+}
+
 // ---------------------------------------------------------------- ffmpeg
 
 async function ffmpegStatus() {
@@ -548,6 +586,7 @@ function paintFfmpeg(state) {
     }
   }
   if (get) get.hidden = !!(state && state.available);
+  if (state) paintLicence('ffmpeg', state.licenceFile);
 }
 
 async function startFfmpegDownload() {
@@ -636,11 +675,14 @@ function paintLocalTranslation(local) {
   if (state) {
     if (!local || local.enabled === false) {
       state.textContent = 'Off in this build.';
-    } else if (local.installed) {
-      state.textContent = `Installed (${variant ? variant.label : 'local'}) - works offline.`;
     } else if (local.download && local.download.running) {
       const pct = (local.download.progress && local.download.progress.percent) || 0;
       state.textContent = `Downloading - ${pct}%`;
+    } else if (local.installed && licenceMissing(local)) {
+      state.textContent = `Installed (${variant ? variant.label : 'local'}), but its licence file is missing`
+        + (local.download && local.download.error ? `: ${local.download.error}` : '. Download fetches it.');
+    } else if (local.installed) {
+      state.textContent = `Installed (${variant ? variant.label : 'local'}) - works offline.`;
     } else if (local.download && local.download.error) {
       state.textContent = `Download failed: ${local.download.error}`;
     } else if (variant) {
@@ -649,7 +691,16 @@ function paintLocalTranslation(local) {
       state.textContent = 'Not downloaded.';
     }
   }
-  if (get) get.hidden = !!(local && local.installed);
+  if (get) get.hidden = !!(local && local.installed && !licenceMissing(local));
+  if (local) {
+    paintLicence('translator', local.licence);
+    paintLicence('translator-engine', local.engineLicence);
+  }
+}
+
+function licenceMissing(local) {
+  return !!((local.licence && local.licence.missing)
+    || (local.engineLicence && local.engineLicence.missing));
 }
 
 /* Checking the box is the whole gesture: it fetches the runtime and the weights, shows
@@ -1205,6 +1256,7 @@ async function checkEngine() {
     const health = await api('/api/health');
     // Unconditional: the row has to disappear again once a repair succeeds.
     applyVoiceModel(health);
+    ((health.polish && health.polish.licences) || []).forEach((licence) => paintLicence(licence.key, licence));
     if (health.modelReady) {
       el.classList.remove('is-loading', 'is-error');
       const ocr = health.ocr ? ' · OCR' : '';
@@ -1241,10 +1293,21 @@ function applyVoiceModel(health) {
   if (!row || !problem || !button) return;
   const download = health.modelDownload || {};
   const broken = !!health.modelProblem && !health.modelReady;
-  row.hidden = !broken && !download.running;
+  const licence = health.modelLicence || {};
+  paintLicence('voice', licence);
+  row.hidden = !broken && !download.running && !licence.missing;
   if (row.hidden) return;
+  if (!broken && licence.missing && !download.running) {
+    // The weights work; the terms they came with are not beside them. Say so.
+    problem.textContent = download.error
+      ? `The licence file could not be downloaded: ${download.error}`
+      : 'The weights are fine, but their licence file is missing.';
+    button.disabled = false;
+    button.textContent = 'Download the licence';
+    return;
+  }
   if (download.running) {
-    problem.textContent = 'Downloading about 340 MB\u2026';
+    problem.textContent = broken ? 'Downloading about 340 MB\u2026' : 'Downloading the licence\u2026';
     button.disabled = true;
     button.textContent = 'Downloading\u2026';
     return;
@@ -4043,6 +4106,16 @@ function renderSearchNote() {
     button.textContent = semantic.state === 'error' ? 'Try again' : 'Download';
     button.addEventListener('click', downloadSearchModel);
     parts.push(button);
+    if (semantic.licence) parts.push(licenceLink(semantic.licence));
+  } else if (semantic.licence && semantic.licence.missing) {
+    // The model works; the licence text it came with is not beside it (S9).
+    parts.push(semantic.error || 'The meaning model\'s licence file is missing.');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Download the licence';
+    button.addEventListener('click', downloadSearchModel);
+    parts.push(button);
+    parts.push(licenceLink(semantic.licence));
   }
 
   if (!parts.length) {

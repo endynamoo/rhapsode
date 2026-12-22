@@ -30,7 +30,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import config, download, proc, store
+from . import config, download, licences, proc, store
 
 TAG = "b12676"
 _RELEASES = f"https://github.com/ggml-org/llama.cpp/releases/download/{TAG}"
@@ -126,6 +126,22 @@ def model_paths(variant: str) -> list[Path]:
 
 def licence_path(variant: str) -> Path:
     return model_dir(variant) / _LICENSE
+
+
+def licence_spec(variant: str) -> licences.Licence:
+    """The model's own LICENSE, from its Hugging Face repository at the pinned revision."""
+    spec = VARIANTS[variant]
+    return licences.Licence(
+        component=f"Qwen2.5-{spec['label']}-Instruct",
+        spdx="Apache-2.0",
+        url=_HF.format(repo=spec["repo"], revision=spec["revision"], name=_LICENSE),
+        sha256=spec["licence_sha256"],
+    )
+
+
+def runtime_licence_path() -> Path:
+    """llama.cpp's MIT licence, beside the unpacked runtime."""
+    return runtime_root() / "llama.cpp.LICENSE"
 
 
 def binary_path() -> Path | None:
@@ -237,6 +253,9 @@ def start_download(name: str | None = None) -> dict:
 
 
 def _fetch_runtime(name: str) -> None:
+    # The licence first, and also for a runtime that is already unpacked: a failure
+    # fails the download instead of leaving an engine with no terms beside it.
+    licences.ensure(licences.LLAMA_CPP, runtime_licence_path())
     if binary_path() is not None:
         return
     key = platform_key()
@@ -272,7 +291,11 @@ def _fetch_runtime(name: str) -> None:
 
 def _fetch_weights(name: str) -> None:
     spec = VARIANTS[name]
-    licence = licence_path(name)
+    # Apache-2.0 section 4 wants the licence carried with the work; it sits next to the
+    # weights so a reader can find who wrote them and under what terms. It is fetched
+    # first, and a failure raises: the download reports an error rather than "done"
+    # (review item S9 - this used to be swallowed).
+    licences.ensure(licence_spec(name), licence_path(name))
     for path, (file_name, size, sha) in zip(model_paths(name), spec["files"]):
         if path.is_file() and path.stat().st_size == size:
             continue
@@ -284,15 +307,6 @@ def _fetch_weights(name: str) -> None:
         download.fetch(_HF.format(repo=spec["repo"], revision=spec["revision"],
                                   name=file_name), path,
                        progress=progress, sha256=sha)
-    if not licence.is_file():
-        # Apache-2.0 section 4 wants the licence carried with the work; it sits next to
-        # the weights so a reader can find who wrote them and under what terms.
-        try:
-            download.fetch(_HF.format(repo=spec["repo"], revision=spec["revision"],
-                                      name=_LICENSE), licence,
-                           sha256=spec["licence_sha256"])
-        except Exception:  # noqa: BLE001 - a missing licence must not block the download
-            pass
 
 
 # ---------------------------------------------------------------- the server
@@ -407,5 +421,12 @@ def status() -> dict:
         "server": {"running": running(), "url": _server_url},
         "download": state(),
         "variants": sizes,
+        # The texts delivered beside the weights and the engine (S9). "missing" is true
+        # when the files they cover are installed without them.
+        "licence": licences.describe("translator", licence_spec(name), licence_path(name),
+                                     needed=installed(name)),
+        "engineLicence": licences.describe("translator-engine", licences.LLAMA_CPP,
+                                           runtime_licence_path(),
+                                           needed=binary_path() is not None),
         "reason": "" if enabled() else "the on-device translator is switched off in this build",
     }
