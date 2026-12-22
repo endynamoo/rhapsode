@@ -11,7 +11,14 @@ fi
 if [ ! -d .venv ]; then
   uv venv -p 3.13 .venv
 fi
-uv pip install --python .venv/bin/python -q -r requirements.txt -r requirements-lang.txt -r requirements-agents.txt -r requirements-build.txt
+# Exact versions from the release lock for this architecture (scripts/release_lock.py):
+# licenses/SOURCES.md names these versions, and CI holds the bundle to them.
+case "$(uname -m)" in
+  arm64) LOCK=constraints/release-macos-arm64.txt ;;
+  x86_64) LOCK=constraints/release-macos-x86_64.txt ;;
+  *) echo "no release lock for $(uname -m)" >&2; exit 1 ;;
+esac
+uv pip install --python .venv/bin/python -q -c "$LOCK" -r requirements.txt -r requirements-lang.txt -r requirements-agents.txt -r requirements-build.txt
 
 # ── native helpers ─────────────────────────────────────────────────────
 # build_assets is where the helpers' compiler output goes; it used to be created later,

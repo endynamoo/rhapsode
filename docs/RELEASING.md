@@ -233,10 +233,17 @@ release page is part of the licence obligation, not decoration:
   at `licenses/SOURCES.md` in the tag, which carries the written offer.
 - `licenses/` must be present in the tag being released - the installer copies it
   to `{app}\licenses` and `build_app.sh` copies it into the bundle's `Resources`.
-- Just before tagging, confirm the versions in `licenses/SOURCES.md` still match
-  the wheels the build uses (`phonemizer`, `espeakng-loader`, `soundfile`,
-  `pillow-heif`, `opencv-contrib-python-headless`). A bump that changes one of
-  them updates that file in the same commit.
+- The release builds install exact versions from `constraints/release-<platform>.txt`
+  (Windows, macOS arm64, macOS x86_64), and `licenses/SOURCES.md` is checked against
+  those files: `tests/test_release_lock.py` fails when a copyleft row or the generated
+  package table disagrees with them, and the installer and macOS workflows fail after
+  PyInstaller when the build environment or the bundle's package metadata differs.
+  To move versions: `python scripts/release_lock.py lock --upgrade` (needs uv; resolves
+  all three platforms without installing), review the diff, and commit the locks with
+  the regenerated `SOURCES.md`. If `espeakng-loader`, `soundfile` or `pillow-heif`
+  moves, the check stops until the library version inside the new wheel is read and
+  recorded in `EMBEDDED_ROWS` in `scripts/release_lock.py`, and `SOURCES.md` and
+  `NOTICE.txt` are updated to it.
 
 ## 6. Verification (what "done" looks like)
 

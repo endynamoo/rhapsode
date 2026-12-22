@@ -10,7 +10,7 @@ code stays MIT, and every component keeps its own licence:
 | `phonemizer` (Python bindings to eSpeak NG) | 3.6.0 | GPL-3.0-or-later |
 | eSpeak NG (library and its data files) | 1.52.0 | GPL-3.0 |
 | `libsndfile` (via `soundfile`) | 1.2.2 | LGPL-2.1 |
-| `libheif` (via `pillow-heif`) | 1.23.6 | LGPL-3.0 |
+| `libheif` (via `pillow-heif`) | 1.23.7 | LGPL-3.0 |
 | FFmpeg inside the OpenCV wheel (unused, and stripped from built distributions) | 5.1 | LGPL-2.1-or-later |
 | FFmpeg for MP3 export and chapter films (gyan.dev release essentials, downloaded by the app on request, not bundled in the installer) | 9.1 | GPL-3.0 |
 

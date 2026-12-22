@@ -16,6 +16,8 @@ on:
       - "packaging/**"
       - "scripts/setup_engine.ps1"
       - "scripts/build_installer.ps1"
+      - "constraints/**"
+      - "scripts/release_lock.py"
       - ".github/workflows/installer.yml"
   workflow_dispatch:
 
@@ -40,7 +42,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: constraints/release-windows.txt
 
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
@@ -48,15 +50,19 @@ jobs:
       - name: Install build dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
           # The installer ships Japanese and Chinese and the Librarian; the build script
-          # refuses to build without either extra.
-          pip install -r requirements-lang.txt
-          pip install -r requirements-agents.txt
-          pip install -r requirements-build.txt
+          # refuses to build without either extra. Every version comes from the release
+          # lock (scripts/release_lock.py), which is what licenses/SOURCES.md names.
+          pip install -c constraints/release-windows.txt -r requirements.txt -r requirements-lang.txt -r requirements-agents.txt -r requirements-build.txt
 
       - name: Build the app and the installer
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
+
+      # The build environment must be exactly the lock, and every package whose metadata
+      # PyInstaller put in the bundle must be in the lock and in licenses/SOURCES.md at
+      # the same version. Fails before anything is uploaded.
+      - name: The bundle matches the lock and the licence notice
+        run: python scripts/release_lock.py check-build --target windows --bundle dist/Rhapsode
 
       - name: Install it into a temporary directory
         shell: powershell
