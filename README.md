@@ -434,6 +434,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 **Security**
 
 - **A web page import connects to the address it checked.** Importing a URL checked that the host resolved to a public address, then let the HTTP client look the name up again to connect, so a host that answered a public address first and this computer's own address second (DNS rebinding) could reach the app's own API. The import now connects to the address it checked, at every redirect, and sends the name only as the Host header and the TLS server name, so the certificate is still checked against the name. (#169)
+- **The stills engine's FLUX.2 weights are pinned and checked like every other download.** The setup and the painter fetched them from Hugging Face with no revision and no checksum, so they took whatever the repositories held that day. Each repository is now pinned to a fixed commit, and every file the engine loads (the q4 transformer, the text encoder, the VAE, the tokenizer and, on a Mac, the mflux build) is checked against its SHA-256 before it is used; a file that does not match is refused and the setup stops. Each file is hashed once, so a later start only checks it has not changed. Weights already on disk from an earlier setup are checked, not downloaded again, when they are the same files. A Mac whose stills engine predates this change needs `scripts/setup_flux.sh` run once more.
 
 **Fixed**
 
