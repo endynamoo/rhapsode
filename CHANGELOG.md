@@ -112,6 +112,13 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **The Windows and macOS installers include the Librarian.** Its packages are an optional
+  install, and a missing one only hides the panel, so a build that left them out looked fine
+  and shipped no Librarian. Both builds now install them, the Windows build refuses to start
+  without them, and both run `Rhapsode --check-librarian`, which answers one question in the
+  packaged app with a canned model in a throwaway folder, before anything is published. The
+  Windows installer build also installs the language extra it requires, which had made that
+  CI job fail since 0.3.6-beta. The MCP server stays a source-install feature.
 - **Claude no longer fails on questions that need several searches.** A question that used
   the Librarian's last search round ended in an error from Claude, because the next request
   changed what came before Claude's earlier reasoning. Every request now repeats the previous

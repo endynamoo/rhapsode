@@ -85,6 +85,12 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) {
         Fail 'the language extra is missing (uv pip install -r requirements-lang.txt) - the installer must ship Japanese and Chinese'
     }
+    # The same for the Librarian: without its extra the app hides the panel instead of
+    # failing, so a build that forgot it would look fine and ship no Librarian.
+    & $python -c "import importlib.util, sys; missing=[n for n in ('langgraph','langgraph.checkpoint.sqlite','anthropic','keyring') if importlib.util.find_spec(n) is None]; print('missing ' + ' '.join(missing) if missing else 'agents extra present'); sys.exit(1 if missing else 0)"
+    if ($LASTEXITCODE -ne 0) {
+        Fail 'the agents extra is missing (uv pip install -r requirements-agents.txt) - the installer must ship the Librarian'
+    }
     Say 'pyinstaller (a few minutes)'
     $buildLog = "$env:TEMP\pyi_build.log"
     $code = Invoke-Native $pyinstaller @('--noconfirm', '--clean', 'packaging\Rhapsode-win.spec') $buildLog
@@ -98,6 +104,17 @@ if (-not $SkipBuild) {
         Remove-Item $file.FullName -Force
         Say "dropped $($file.Name) ($mb MB, unused)"
     }
+
+    # Prove the Librarian runs inside the frozen app, not just in this checkout: one
+    # question through the real graph with a canned model, in a throwaway data folder.
+    Say 'librarian check (frozen app)'
+    $checkJson = Join-Path $env:TEMP 'rhapsode-check-librarian.json'
+    Remove-Item $checkJson -Force -ErrorAction SilentlyContinue
+    $check = Start-Process -FilePath 'dist\Rhapsode\Rhapsode.exe' -ArgumentList @('--check-librarian', $checkJson) -Wait -PassThru
+    if (-not (Test-Path $checkJson)) { Fail "the frozen app wrote no Librarian report (exit $($check.ExitCode))" }
+    $report = Get-Content $checkJson -Raw | ConvertFrom-Json
+    if (-not $report.ok) { Fail "the Librarian does not run in the frozen app: $(Get-Content $checkJson -Raw)" }
+    Say "librarian ok in the frozen app ($($report.checks.keyring.value))"
 
     Say 'web assets'
     $copyLog = "$env:TEMP\robocopy.log"

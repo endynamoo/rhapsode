@@ -53,6 +53,7 @@ Two honest ways forward, and the maintainer's call:
 | FFmpeg (`opencv_videoio_ffmpeg*.dll`, 41 MB) | inside the `opencv-contrib-python-headless` wheel; **deleted from built distributions** | **LGPL-2.1-or-later** | Nothing — Rhapsode uses OpenCV only for `FaceDetectorYN` and `resize` |
 | `fugashi` / MeCab (`libmecab-*.dll`) | dependency of `misaki`'s Japanese path | MIT wrapper, MeCab triple-licensed (**we take BSD**) | Japanese tokenisation |
 | `certifi`, `tqdm` | PyPI | **MPL-2.0** (file-level copyleft) | CA bundle, progress bars |
+| `meteorjson` | PyPI, required by `langgraph-checkpoint-sqlite` | **MPL-2.0** AND (Apache-2.0 OR MIT); shipped unmodified, source on PyPI | JSON for the Librarian's saved approvals |
 
 The LGPL entries are separate dynamically-loaded libraries, unmodified, in their
 own files — the usual LGPL arrangement, which requires the license text and the
@@ -85,6 +86,11 @@ are the ones with real consequences, above.
 | `pyobjc-framework-Vision` | On-device OCR on macOS | MIT |
 | `pywebview`, `pythonnet`, `clr-loader` | Native window | BSD-3-Clause / MIT / MIT |
 | `gguf` | Reading the quantised FLUX transformer | MIT |
+| `langgraph` (with `langgraph-checkpoint`, `-checkpoint-sqlite`, `-prebuilt`, `-sdk`), `langchain-core`, `langchain-protocol`, `langsmith` | The Librarian's agent graph and its saved approvals | MIT |
+| `anthropic` (with `httpx2`, `jiter`, `distro`, `docstring-parser`, `truststore`, `opentelemetry-api`) | Claude, only when the reader chooses it | Apache-2.0 / BSD-3-Clause / MIT / Apache-2.0 / MIT / MIT / Apache-2.0 |
+| `keyring` (with `pywin32-ctypes`, `jaraco.classes`, `jaraco.functools`, `jaraco.context`) | Keeping an API key in the system keychain | MIT / BSD-3-Clause / MIT |
+| `ormsgpack`, `xxhash`, `aiosqlite`, `sqlite-vec`, `tenacity`, `jsonpatch`, `jsonpointer`, `uuid-utils`, `zstandard`, `requests-toolbelt` | LangGraph and SDK internals | Apache-2.0 OR MIT / BSD-2-Clause / MIT / MIT OR Apache-2.0 / Apache-2.0 / BSD-3-Clause ×4 / Apache-2.0 |
+| `mcp` | The read-only MCP server (**source installs only**; not in the packaged app) | MIT |
 
 `pyinstaller` (build only) is GPL-2.0-or-later **with the bootloader exception**,
 which explicitly allows distributing bundled applications.
