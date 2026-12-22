@@ -46,9 +46,14 @@ class Recorder(types.ModuleType):
 class GateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.notes = Recorder()
-        patcher = mock.patch.dict(sys.modules, {"murmur.notes": self.notes})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        import murmur
+
+        # Both places `from .. import notes` can find it: the package attribute (set once
+        # the real module has been imported anywhere) and sys.modules.
+        for patcher in (mock.patch.dict(sys.modules, {"murmur.notes": self.notes}),
+                        mock.patch.object(murmur, "notes", self.notes, create=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(agent.decline_all)
         home = temp_home()
         home.__enter__()
@@ -262,6 +267,41 @@ class ApiTests(GateTest):
         self.assertEqual(403, remote.post("/api/librarian/approve", json={
             "thread": "x", "decision": "approve"}).status_code)
         self.assertEqual([], self.notes.writes)
+
+
+class RealStoreTests(unittest.TestCase):
+    """The gate against the real notes store: what is approved is what is kept."""
+
+    def test_approved_note_cards_and_export_land_in_the_library(self) -> None:
+        from murmur import config, notes
+
+        self.addCleanup(agent.decline_all)
+        with temp_home():
+            doc, _ = library()
+            cite = f"{doc['id']}:0"
+            provider = ScriptedProvider([
+                call("search_library", query="lighthouse keeper stairs"),
+                call("save_note", cite=cite, text="The keeper climbs."),
+                call("save_flashcards", deck="Lighthouse", cards=[
+                    {"front": "Who climbs the stairs?", "back": "The keeper.", "cite": cite}]),
+                call("export_flashcards", deck="Lighthouse"),
+                ChatResult(text="Saved and exported."),
+            ])
+            step = agent.ask("Note, cards, export", provider, writes=True)
+            while step["status"] == "needs_approval":
+                step = agent.resume(step["thread"], {"decision": "approve"}, provider)
+            self.assertEqual("Saved and exported.", step["answer"])
+            saved = notes.list_notes(doc["id"])
+            self.assertEqual([("The keeper climbs.", 0, "librarian")],
+                             [(n["text"], n["unit"], n["source"]) for n in saved])
+            cards = notes.list_cards("Lighthouse")
+            self.assertEqual([("Who climbs the stairs?", "The keeper.", "librarian")],
+                             [(c["front"], c["back"], c["source"]) for c in cards])
+            exported = config.EXPORT_DIR / "Lighthouse.csv"
+            self.assertTrue(exported.exists())
+            self.assertIn("Who climbs the stairs?", exported.read_text(encoding="utf-8"))
+            approvals = [s["approval"] for s in step["steps"] if "approval" in s]
+            self.assertEqual(["approve", "approve", "approve"], approvals)
 
 
 if __name__ == "__main__":
