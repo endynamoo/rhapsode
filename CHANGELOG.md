@@ -10,6 +10,12 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+### Changed
+
+- **The README banner says what Rhapsode is now:** read-aloud, search and translation with a
+  Claude-powered librarian, local or Claude. It said "local only", which stopped being true
+  when the Librarian's own-key Claude option shipped.
+
 ### Added
 
 - **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and

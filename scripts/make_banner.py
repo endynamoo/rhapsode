@@ -113,7 +113,7 @@ def main() -> None:
     tag_font = font("segoeui.ttf", 31 * S)
     draw.text(
         (text_x, rule_y + int(20 * S)),
-        "Read-aloud and manga stills, entirely on your own machine",
+        "Read-aloud, search and translation, with a Claude-powered librarian",
         font=tag_font,
         fill=BODY,
     )
@@ -123,7 +123,7 @@ def main() -> None:
     tracked(
         draw,
         (text_x + int(2 * S), rule_y + int(78 * S)),
-        "MACOS · WINDOWS · LINUX      KOKORO-82M      LOCAL ONLY",
+        "MACOS · WINDOWS · LINUX      KOKORO-82M      LOCAL OR CLAUDE",
         spec_font,
         SPEC,
         2.6 * S,
