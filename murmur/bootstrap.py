@@ -232,7 +232,14 @@ def main() -> None:
     # reported as "already downloaded".
     if config.voice_model_ready():
         _emit("  \u2713 Kokoro-82M already downloaded")
-        fetch_licence()
+        # Weights installed before licences were delivered: fetch the licence if we can,
+        # but an offline re-run of setup must not fail on it. Settings shows the licence
+        # as missing, with a button to fetch it, until it is on disk.
+        try:
+            fetch_licence()
+        except licences.LicenceMissing as exc:
+            _emit(f"  ! Kokoro's licence text could not be fetched ({exc}); "
+                  "Settings offers it again")
     else:
         download_weights()
 

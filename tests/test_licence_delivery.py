@@ -175,6 +175,23 @@ class VoiceLicenceTests(TempHome):
         self.assertEqual([], fetch.weights, "only the licence is fetched")
         self.assertFalse(bootstrap.licence_state()["missing"])
 
+    def test_setup_with_the_voice_installed_still_finishes_offline(self) -> None:
+        """`python -m murmur.bootstrap` re-run with no network (scripts/setup.ps1 runs it
+        every time) must not fail on a licence for weights that are already installed."""
+        config.MODEL_PATH.write_bytes(b"w" * 2048)
+        config.VOICES_PATH.write_bytes(b"w" * 2048)
+        said: list[str] = []
+        fetch = FakeFetch(fail={"hexgrad/kokoro"})
+        with mock.patch.object(download, "fetch", fetch), \
+             mock.patch.object(bootstrap, "_emit", said.append), \
+             mock.patch.object(bootstrap, "fetch_language_data", return_value=True), \
+             mock.patch("murmur.store.init") as init:
+            bootstrap.main()
+        init.assert_called_once()
+        self.assertEqual([], fetch.weights)
+        self.assertTrue(any("could not be fetched" in line for line in said), said)
+        self.assertTrue(bootstrap.licence_state()["missing"])
+
     def test_the_status_route_reports_the_licence(self) -> None:
         status = models_api.voice_model_status()
         self.assertIn("licence", status)
