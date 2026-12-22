@@ -418,6 +418,19 @@ def check_build(target_name: str, bundle: Path | None) -> list[str]:
     return problems
 
 
+
+def _annotate(problems: list[str]) -> None:
+    """Report problems as GitHub annotations: they show on the pull request and can be
+    read without signing in, unlike the job log. GitHub keeps ten per step, so the last
+    one carries the full list."""
+    def clean(text: str) -> str:
+        return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+    for problem in problems[:9]:
+        print(f"::error title=release lock::{clean(problem)}")
+    print(f"::error title=release lock ({len(problems)} problems)::"
+          + clean("\n".join(problems)))
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -443,6 +456,8 @@ def main(argv=None) -> int:
 
     for problem in problems:
         print(f"!! {problem}", file=sys.stderr)
+    if problems and os.environ.get("GITHUB_ACTIONS") == "true":
+        _annotate(problems)
     if problems:
         return 1
     print("ok")
