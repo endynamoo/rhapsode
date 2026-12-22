@@ -36,6 +36,12 @@ def _default_home() -> Path:
 
 
 HOME = Path(os.environ.get("MURMUR_HOME", _default_home())).expanduser().resolve()
+#: A process that may only read the data folder: murmur.librarian.mcp_server, which serves
+#: the library to another app while the reader may be running. SQLite files then open with
+#: mode=ro (SQLite refuses every write and never creates a missing database), no folder is
+#: created, and the search index worker never starts. The environment variable exists so
+#: the switch is on before the engine profile below is read; the server also sets it here.
+READ_ONLY = os.environ.get("MURMUR_READ_ONLY", "").strip() == "1"
 MODELS_DIR = HOME / "models"
 CACHE_DIR = HOME / "cache"
 PAGES_DIR = CACHE_DIR / "pages"
@@ -49,7 +55,7 @@ DB_PATH = HOME / "murmur.db"
 # child interpreter inherits the decision through the environment.
 from . import profile as _profile  # noqa: E402  (after HOME exists)
 
-PROFILE = _profile.load(HOME)
+PROFILE = _profile.load(HOME, write=not READ_ONLY)
 _profile.apply_env(PROFILE)
 
 # Keep downloaded image models with the rest of Murmur, not in ~/.cache.

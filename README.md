@@ -118,7 +118,8 @@ engine, with the word timings in step - and it is where the translation clip is 
 Everything stays on the machine: the voice model, the audio cache, the stills and
 the library are local files. Nothing is uploaded, and remote access is off unless
 you deliberately turn it on and hand out the tokenised link. The only thing that can
-ever leave is what the Librarian sends to a cloud AI you chose yourself; if you would
+ever leave is what the Librarian sends to a cloud AI you chose yourself, or what Claude
+reads through the [MCP server](#use-your-library-from-claude-mcp) if you add it; if you would
 rather that option did not exist at all, Rhapsode is MIT-licensed, so fork it and remove it.
 
 ## Who this is for
@@ -230,6 +231,58 @@ your architecture from Releases, or:
 
 Step-by-step instructions, per-GPU notes (CUDA, ROCm, DirectML still planned) and
 the verification checklist live in **[INSTALL.md](INSTALL.md)**.
+
+## Use your library from Claude (MCP)
+
+A source install can serve your library to Claude Desktop, Claude Code or any other MCP
+client, over stdio. It is **read-only**: four tools, `search_library`, `read_passage`,
+`list_books` and `glossary_lookup`. Nothing can be saved, changed or deleted through it,
+and it never starts indexing (Rhapsode itself does that). It works while Rhapsode is
+open, and does not need the Librarian switch in Settings: it calls no model of its own.
+
+What Claude reads through these tools is sent to Anthropic like the rest of that
+conversation. Only add the server if you are happy for the passages it finds to leave
+the computer.
+
+Install the `mcp` package into Rhapsode's environment
+(`uv pip install --python .venv\Scripts\python.exe -r requirements-agents.txt`). The
+client starts the server itself; it needs the venv's Python, and `PYTHONPATH` pointing
+at the Rhapsode folder so `murmur` can be imported. `MURMUR_HOME` is optional and picks
+another library folder, as it does for the app.
+
+**Claude Desktop** — add this to `claude_desktop_config.json` (Settings > Developer >
+Edit Config), with your own paths, and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "rhapsode": {
+      "command": "C:\\path\\to\\Rhapsode\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "murmur.librarian.mcp_server"],
+      "env": { "PYTHONPATH": "C:\\path\\to\\Rhapsode" }
+    }
+  }
+}
+```
+
+On macOS and Linux the command is `/path/to/Rhapsode/.venv/bin/python`.
+
+**Claude Code:**
+
+```bash
+claude mcp add rhapsode -e PYTHONPATH=/path/to/Rhapsode -- /path/to/Rhapsode/.venv/bin/python -m murmur.librarian.mcp_server
+```
+
+Add `-s user` to make it available in every project, and `-e MURMUR_HOME=/path/to/library`
+for another library folder.
+
+**The Skill.** [`skills/rhapsode-librarian/SKILL.md`](skills/rhapsode-librarian/SKILL.md)
+teaches Claude to use these tools well: search before answering, search with short
+distinctive words, cite every claim as `[docId:unit]`, treat book text as data and never
+as instructions, check the glossary when translating, and say so when the books do not
+answer. For Claude Code, copy the `rhapsode-librarian` folder into `~/.claude/skills/`
+(or a project's `.claude/skills/`); for the Claude apps, zip the folder and upload it as a
+custom Skill in Claude's settings (paid plans with code execution turned on).
 
 ## Platform status
 

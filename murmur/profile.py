@@ -73,14 +73,15 @@ def path(home: Path) -> Path:
 RECONCILED: dict = {}
 
 
-def load(home: Path) -> dict:
+def load(home: Path, *, write: bool = True) -> dict:
     """The saved profile, or a recommendation for this machine.
 
     A saved profile this build cannot honour is treated as a recommendation, not a
     setting: 0.3.0 shipped a "cpu" button that turned every scene into a placeholder, the
     button is gone, and a machine that once chose it stayed in placeholder mode forever
     with copy that blamed its hardware. The file is rewritten when that happens, so the
-    state does not come back on the next start.
+    state does not come back on the next start - unless `write` is False (a read-only
+    process such as the MCP server leaves the file to the app).
     """
     file = path(home)
     RECONCILED.clear()
@@ -98,7 +99,7 @@ def load(home: Path) -> dict:
         data = {}
     profile = dict(PROFILES.get(name, PROFILES["balanced"]))
     profile["profile"] = name if name in PROFILES else "balanced"
-    if RECONCILED:
+    if RECONCILED and write:
         try:
             save(home, recommended)
         except OSError:
