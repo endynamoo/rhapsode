@@ -436,10 +436,6 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 - **A web page import connects to the address it checked.** Importing a URL checked that the host resolved to a public address, then let the HTTP client look the name up again to connect, so a host that answered a public address first and this computer's own address second (DNS rebinding) could reach the app's own API. The import now connects to the address it checked, at every redirect, and sends the name only as the Host header and the TLS server name, so the certificate is still checked against the name. (#169)
 - **The stills engine's FLUX.2 weights are pinned and checked like every other download.** The setup and the painter fetched them from Hugging Face with no revision and no checksum, so they took whatever the repositories held that day. Each repository is now pinned to a fixed commit, and every file the engine loads (the q4 transformer, the text encoder, the VAE, the tokenizer and, on a Mac, the mflux build) is checked against its SHA-256 before it is used; a file that does not match is refused and the setup stops. Each file is hashed once, so a later start only checks it has not changed. Weights already on disk from an earlier setup are checked, not downloaded again, when they are the same files. A Mac whose stills engine predates this change needs `scripts/setup_flux.sh` run once more.
 
-**Fixed**
-
-- **Every download now brings its licence, and the app links it:** the voice, the search model, the three stills detectors and the translation engine each save their full licence text beside the files, pinned by revision and checksum like the weights, and every download card in Settings and on first start has a link to it. Before, only the translation model fetched one, a failed fetch was ignored, and the search model wrote just the word "Apache-2.0". A licence that cannot be fetched now fails the download, and weights installed before this show "licence missing" until a download fetches it. `THIRD_PARTY.md` now names YuNet's licence as MIT, the licence of the file the app downloads, and lists where each text comes from (#169, S9).
-
 ### 0.4.0-beta - 2026-12-22
 
 **Changed**
@@ -452,6 +448,6 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 228 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 229 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
