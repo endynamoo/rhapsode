@@ -18,9 +18,14 @@ fi
 echo "Installing mflux…"
 uv pip install --python "$VENV/bin/python" -q --upgrade mflux
 
-MODEL="mflux-community/flux2-klein-4b-mflux-q4"
+# The weights come from a fixed commit and every file is checked against its pinned SHA-256
+# (murmur/fluxweights.py); a file that does not match is refused and the script stops. mflux
+# is then pointed at that verified folder, not at the repo name: given a name, it would load
+# whatever snapshot is cached or download `main`. The app does the same (imaging.py).
+echo "Downloading and checking the FLUX.2 klein weights (about 4.6 GB)…"
+MODEL="$("$VENV/bin/python" -I murmur/fluxweights.py fetch mflux)"
 OUT="${TMPDIR:-/tmp}/murmur-flux-smoke.png"
-echo "Downloading and testing $MODEL (about 4.6 GB)…"
+echo "Testing $MODEL…"
 "$VENV/bin/mflux-generate-flux2" \
   --model "$MODEL" \
   --base-model flux2-klein-4b \

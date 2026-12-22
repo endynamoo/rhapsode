@@ -25,7 +25,10 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_ID = os.environ.get("MURMUR_FLUX_MODEL", "black-forest-labs/FLUX.2-klein-4B")
+DEFAULT_MODEL_ID = "black-forest-labs/FLUX.2-klein-4B"
+#: MURMUR_FLUX_MODEL is a deliberate escape hatch for someone who wants other weights: those
+#: load as the hub serves them. Only the default is pinned and checked (fluxweights.py).
+MODEL_ID = os.environ.get("MURMUR_FLUX_MODEL", DEFAULT_MODEL_ID)
 
 #: Seconds between looks at the parent. The cost of being wrong is a short-lived orphan,
 #: the cost of looking often is nothing.
@@ -164,12 +167,44 @@ def _cast_inputs(forward, dtype):
     return wrapped
 
 
+def _weights():
+    """fluxweights.py, the pins and the checksum check.
+
+    The app starts this file with -I, so a sibling is not importable by name: load it from
+    this file's own folder (a packaged build ships the two side by side).
+    """
+    if __package__:
+        from . import fluxweights
+
+        return fluxweights
+    cached = sys.modules.get("rhapsode_fluxweights")
+    if cached is not None:
+        return cached
+    import importlib.util
+
+    path = Path(__file__).with_name("fluxweights.py")
+    if not path.is_file():
+        raise SystemExit(f"refusing to load FLUX: {path} is missing, so the weights cannot be checked")
+    spec = importlib.util.spec_from_file_location("rhapsode_fluxweights", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["rhapsode_fluxweights"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _gguf_path() -> Path | None:
     """The q4 transformer, if the machine has one downloaded."""
     explicit = os.environ.get("MURMUR_FLUX_GGUF")
     if explicit:
         path = Path(explicit)
         return path if path.exists() else None
+    try:
+        weights = _weights()
+        pinned = weights.snapshot_dir("gguf") / weights.GGUF_FILE
+        if pinned.is_file():
+            return pinned
+    except SystemExit:
+        pass
     roots = [Path(os.environ.get("HF_HOME", ""))] if os.environ.get("HF_HOME") else []
     roots += [Path.home() / ".cache" / "huggingface"]
     for root in roots:
@@ -257,29 +292,75 @@ def _plan(torch, device: str) -> dict:
     )
 
 
+def _pinned_revision() -> str | None:
+    """The fixed commit for the default weights; None for a MURMUR_FLUX_MODEL override."""
+    if MODEL_ID != DEFAULT_MODEL_ID:
+        return None
+    return _weights().revision(MODEL_ID)
+
+
+def _verified_gguf(path: Path) -> Path:
+    """Refuse a q4 transformer that is not the pinned file (MURMUR_FLUX_GGUF is the user's)."""
+    if os.environ.get("MURMUR_FLUX_GGUF"):
+        return path
+    weights = _weights()
+    try:
+        return weights.verify_file("gguf", weights.GGUF_FILE, Path(path))
+    except weights.WeightsError as exc:
+        raise SystemExit(
+            f"refusing to load the q4 transformer: {exc}. Run the stills engine setup again "
+            "to fetch the pinned copy."
+        ) from exc
+
+
+def _ensure_weights(q4: bool) -> None:
+    """Fetch what is missing at the pinned commit and check every file before loading.
+
+    A file already checked costs a stat (see fluxweights). diffusers then finds them in
+    the cache under the pinned commit and loads them without downloading.
+    """
+    if _pinned_revision() is None:
+        return
+    weights = _weights()
+    try:
+        weights.fetch("pipeline")
+        if not q4:
+            weights.fetch("transformer")
+    except weights.WeightsError as exc:
+        raise SystemExit(f"refusing to load FLUX: {exc}") from exc
+
+
 def _load(torch, device: str, plan: dict):
     from diffusers import Flux2KleinPipeline
 
     dtype = torch.bfloat16 if device != "cpu" else torch.float32
-    if plan.get("precision") == "q4" and plan.get("gguf"):
+    q4 = bool(plan.get("precision") == "q4" and plan.get("gguf"))
+    _ensure_weights(q4)
+    revision = _pinned_revision()
+    if q4:
         from diffusers import Flux2Transformer2DModel, GGUFQuantizationConfig
 
         transformer = Flux2Transformer2DModel.from_single_file(
-            str(plan["gguf"]),
+            str(_verified_gguf(plan["gguf"])),
             config=MODEL_ID,
+            # diffusers reads the transformer config through config_revision; `revision`
+            # would only apply to the checkpoint, which is a local file here.
+            config_revision=revision,
             subfolder="transformer",
             quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
             torch_dtype=torch.bfloat16,
         )
         pipe = Flux2KleinPipeline.from_pretrained(
-            MODEL_ID, transformer=transformer, torch_dtype=torch.bfloat16
+            MODEL_ID, revision=revision, transformer=transformer, torch_dtype=torch.bfloat16
         )
         # A quantized transformer cannot cast itself, and image conditioning hands
         # it float32 latents ("expected mat1 and mat2 to have the same dtype").
         # Cast floating inputs at the boundary instead.
         pipe.transformer.forward = _cast_inputs(pipe.transformer.forward, torch.bfloat16)
     else:
-        pipe = Flux2KleinPipeline.from_pretrained(MODEL_ID, torch_dtype=torch.bfloat16)
+        pipe = Flux2KleinPipeline.from_pretrained(
+            MODEL_ID, revision=revision, torch_dtype=torch.bfloat16
+        )
 
     if plan.get("offload"):
         pipe.enable_model_cpu_offload()

@@ -20,7 +20,10 @@ datas = [(os.path.join(ROOT, "web"), "web"),
          (os.path.join(ROOT, "branding", "rhapsode.ico"), "branding"),
          # Handed to image-venv's interpreter to paint a still (FLUX.2 runs there,
          # never inside this bundle).
-         (os.path.join(ROOT, "murmur", "fluxgen.py"), ".")]
+         (os.path.join(ROOT, "murmur", "fluxgen.py"), "."),
+         # Its weight pins and checksum check: fluxgen.py loads it from its own folder,
+         # and scripts\setup_engine.ps1 runs it from _internal\ to fetch the weights.
+         (os.path.join(ROOT, "murmur", "fluxweights.py"), ".")]
 binaries = []
 hiddenimports = [
     "webview.platforms.winforms",
