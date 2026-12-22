@@ -434,6 +434,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 **Security**
 
 - **A web page import connects to the address it checked.** Importing a URL checked that the host resolved to a public address, then let the HTTP client look the name up again to connect, so a host that answered a public address first and this computer's own address second (DNS rebinding) could reach the app's own API. The import now connects to the address it checked, at every redirect, and sends the name only as the Host header and the TLS server name, so the certificate is still checked against the name. (#169)
+- **The stills engine's FLUX.2 weights are pinned and checked like every other download.** The setup and the painter fetched them from Hugging Face with no revision and no checksum, so they took whatever the repositories held that day. Each repository is now pinned to a fixed commit, and every file the engine loads (the q4 transformer, the text encoder, the VAE, the tokenizer and, on a Mac, the mflux build) is checked against its SHA-256 before it is used; a file that does not match is refused and the setup stops. Each file is hashed once, so a later start only checks it has not changed. Weights already on disk from an earlier setup are checked, not downloaded again, when they are the same files. A Mac whose stills engine predates this change needs `scripts/setup_flux.sh` run once more.
 
 ### 0.4.0-beta - 2026-12-22
 
@@ -441,16 +442,12 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **The README banner says what Rhapsode is now:** read-aloud, search and translation with a Claude-powered librarian, local or Claude. It said "local only", which stopped being true when the Librarian's own-key Claude option shipped.
 
-**Added**
-
-- **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and get a short answer in which every claim links to the sentence it came from; open "What the Librarian did" to see each search it ran. It uses the model server on this computer. A citation the Librarian did not actually read is greyed out instead of trusted, and text inside a book is never followed as an instruction.
-
 ### 0.3.6-beta - 2026-11-26
 
 **Added**
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 227 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 228 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->

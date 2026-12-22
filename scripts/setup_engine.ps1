@@ -203,18 +203,26 @@ if (Test-Path $python) {
 }
 
 # ---- weights ------------------------------------------------------------------
+# Every FLUX file comes from a fixed commit and is checked against its pinned SHA-256 by
+# fluxweights.py; a file that does not match is refused. A source checkout has it under
+# murmur\, a packaged install ships it beside fluxgen.py in _internal\. It runs with the
+# image interpreter, which has huggingface_hub but no `murmur` package.
+$weightsScript = @('murmur\fluxweights.py', '_internal\fluxweights.py') |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($SkipWeights) {
     Say "skipping weights (-SkipWeights)"
 } elseif ($DryRun) {
     Say "would fetch the q4 transformer and the detectors"
 } else {
-    $gguf = Get-ChildItem (Join-Path $env:HF_HOME 'hub') -Recurse -Filter '*klein*Q4_K_M*.gguf' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($gguf) {
-        Say "q4 transformer already present"
-    } elseif (Test-Path $python) {
-        Say "fetching the q4 transformer (2.4 GB)"
-        & $python -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('unsloth/FLUX.2-klein-4B-GGUF', 'flux-2-klein-4b-Q4_K_M.gguf'))"
-        if ($LASTEXITCODE) { Fail "the q4 transformer did not download (see the lines above)" }
+    if ((Test-Path $python) -and -not $weightsScript) {
+        Fail "fluxweights.py is missing from this installation, so the weights cannot be checked"
+    }
+    if (Test-Path $python) {
+        # Already fetched and checked: a stat per file. Present but never checked (an install
+        # from before the pin): hashed once. Missing: downloaded at the pinned commit.
+        Say "fetching or checking the q4 transformer (2.4 GB, pinned and checksummed)"
+        & $python -I $weightsScript fetch gguf
+        if ($LASTEXITCODE) { Fail "the q4 transformer did not download or did not match its checksum (see the lines above)" }
         $gguf = Get-ChildItem (Join-Path $env:HF_HOME 'hub') -Recurse -Filter '*klein*Q4_K_M*.gguf' -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $gguf -or $gguf.Length -lt 1GB) {
             # A silent failure here used to report "engine setup finished" with no weights at
@@ -243,12 +251,14 @@ for name in (detectors.FACES_MODEL, detectors.PERSON_MODEL, detectors.POSE_MODEL
         $encoderBytes = (Get-ChildItem $encoderDir -Recurse -File -ErrorAction SilentlyContinue |
             Measure-Object Length -Sum).Sum
     }
-    if ($encoderBytes -ge 6GB) {
-        Say "text encoder already present"
-    } elseif (Test-Path $python) {
-        Say "fetching the text encoder, VAE and tokenizer (about 8 GB)"
-        & $python -c "from huggingface_hub import snapshot_download; snapshot_download('black-forest-labs/FLUX.2-klein-4B', allow_patterns=['text_encoder/*', 'tokenizer/*', 'vae/*', 'scheduler/*', 'model_index.json'])"
-        if ($LASTEXITCODE) { Fail "the text encoder did not download (see the lines above)" }
+    if (Test-Path $python) {
+        if ($encoderBytes -ge 6GB) {
+            Say "checking the text encoder, VAE and tokenizer already on disk"
+        } else {
+            Say "fetching the text encoder, VAE and tokenizer (about 8 GB, pinned and checksummed)"
+        }
+        & $python -I $weightsScript fetch pipeline
+        if ($LASTEXITCODE) { Fail "the text encoder did not download or did not match its checksum (see the lines above)" }
         $encoderBytes = (Get-ChildItem $encoderDir -Recurse -File -ErrorAction SilentlyContinue |
             Measure-Object Length -Sum).Sum
         if ($encoderBytes -lt 6GB) { Fail "the text encoder is missing or incomplete on disk" }
