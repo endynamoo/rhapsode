@@ -131,6 +131,19 @@ class WorkflowTests(unittest.TestCase):
                      "requirements-build.txt"):
             self.assertIn(f"-r {name}", body)
 
+    def test_the_windows_release_builds_in_its_own_venv(self):
+        """The runner's Python carries pipx and its dependencies, which failed the
+        environment check; a fresh .venv holds exactly the lock."""
+        installer = read(ROOT / ".github" / "workflows" / "installer.yml")
+        body = step(installer, "Install build dependencies")
+        self.assertIn("python -m venv .venv", body)
+        installs = [line for line in body.splitlines()
+                    if re.search(r"\bpip install\b.*-r ", line)]
+        self.assertTrue(all(line.strip().startswith(".venv\\Scripts\\python.exe")
+                            for line in installs), installs)
+        check = step(installer, "The bundle matches the lock and the licence notice")
+        self.assertIn(".venv\\Scripts\\python.exe scripts/release_lock.py check-build", check)
+
     def test_the_macos_build_installs_with_the_lock(self):
         build = read(ROOT / "build_app.sh")
         installs = [line for line in build.splitlines() if "uv pip install" in line]
@@ -204,6 +217,27 @@ class BuildCheckTests(unittest.TestCase):
         self.assertIn("numpy 2.4.0", problems)
         self.assertIn("left-over", problems)
         self.assertNotIn("phonemizer", problems)
+
+    def test_a_copy_vendored_inside_a_locked_package_is_not_a_separate_install(self):
+        """setuptools/_vendor/importlib_metadata-8.7.1.dist-info failed the first CI run:
+        a vendored copy ships with its parent, so only the parent has to be locked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, name, version in (
+                    ("_internal/setuptools-84.2.1.dist-info", "setuptools", "84.2.1"),
+                    ("_internal/setuptools/_vendor/importlib_metadata-8.7.1.dist-info",
+                     "importlib_metadata", "8.7.1")):
+                info = Path(tmp) / rel
+                info.mkdir(parents=True)
+                (info / "METADATA").write_text(
+                    f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\nbody\n",
+                    encoding="utf-8")
+            found = self.lock.bundle_distributions(Path(tmp))
+            vendored = self.lock.vendored_distributions(Path(tmp))
+        self.assertEqual({"setuptools": {"84.2.1"}}, found)
+        self.assertEqual({"importlib-metadata": {("8.7.1", "setuptools")}}, vendored)
+        self.assertEqual([], self.lock.compare_vendored(vendored, {"setuptools": "84.2.1"}))
+        self.assertTrue(self.lock.compare_vendored(vendored, {}),
+                        "a vendored copy whose parent is not locked still fails")
 
     def test_a_bundled_package_the_notice_does_not_list_fails(self):
         problems = self.lock.compare_bundle({"phonemizer": {"3.6.0"}},

@@ -49,11 +49,15 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          python -m pip install --upgrade pip
+          # A fresh venv, so the build environment is exactly the lock: the runner's own
+          # Python carries tools of its own (pipx and its dependencies). build_installer.ps1
+          # uses .venv when it exists.
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
           # The installer ships Japanese and Chinese and the Librarian; the build script
           # refuses to build without either extra. Every version comes from the release
           # lock (scripts/release_lock.py), which is what licenses/SOURCES.md names.
-          pip install -c constraints/release-windows.txt -r requirements.txt -r requirements-lang.txt -r requirements-agents.txt -r requirements-build.txt
+          .venv\Scripts\python.exe -m pip install -c constraints/release-windows.txt -r requirements.txt -r requirements-lang.txt -r requirements-agents.txt -r requirements-build.txt
 
       - name: Build the app and the installer
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
@@ -62,7 +66,7 @@ jobs:
       # PyInstaller put in the bundle must be in the lock and in licenses/SOURCES.md at
       # the same version. Fails before anything is uploaded.
       - name: The bundle matches the lock and the licence notice
-        run: python scripts/release_lock.py check-build --target windows --bundle dist/Rhapsode
+        run: .venv\Scripts\python.exe scripts/release_lock.py check-build --target windows --bundle dist/Rhapsode
 
       - name: Install it into a temporary directory
         shell: powershell

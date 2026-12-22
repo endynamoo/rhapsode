@@ -356,6 +356,8 @@ def bundle_distributions(root: Path) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     for folder, metadata in (("*.dist-info", "METADATA"), ("*.egg-info", "PKG-INFO")):
         for info in root.rglob(folder):
+            if _vendoring_parent(info, root):
+                continue  # a copy inside another package: see vendored_distributions
             path = info / metadata
             if not path.is_file():
                 continue
@@ -364,6 +366,44 @@ def bundle_distributions(root: Path) -> dict[str, set[str]]:
             if headers["Name"] and headers["Version"]:
                 found.setdefault(normalize(headers["Name"]), set()).add(headers["Version"])
     return found
+
+
+def _vendoring_parent(info: Path, root: Path) -> str | None:
+    """The package a metadata folder is vendored inside (`setuptools/_vendor/...`), or None."""
+    parts = info.relative_to(root).parts
+    for index, part in enumerate(parts[:-1]):
+        if part == "_vendor" and index > 0:
+            return normalize(parts[index - 1])
+    return None
+
+
+def vendored_distributions(root: Path) -> dict[str, set[tuple[str, str]]]:
+    """Name -> (version, parent) for metadata folders vendored inside another package.
+
+    setuptools keeps copies of importlib-metadata and others in `setuptools/_vendor`,
+    each with its own licence file beside it; PyInstaller carries that folder. They are
+    part of their parent's release, not separate installs, so the lock cannot name them;
+    what the check requires is that the parent is locked.
+    """
+    found: dict[str, set[tuple[str, str]]] = {}
+    for info in root.rglob("*.dist-info"):
+        parent = _vendoring_parent(info, root)
+        path = info / "METADATA"
+        if not parent or not path.is_file():
+            continue
+        headers = email.parser.Parser().parsestr(
+            path.read_text(encoding="utf-8", errors="replace"), headersonly=True)
+        if headers["Name"] and headers["Version"]:
+            found.setdefault(normalize(headers["Name"]), set()).add((headers["Version"], parent))
+    return found
+
+
+def compare_vendored(vendored: dict[str, set[tuple[str, str]]],
+                     lock: dict[str, str]) -> list[str]:
+    return [f"the bundle carries {name} {version} vendored inside {parent}, "
+            f"which is not in the lock"
+            for name, copies in sorted(vendored.items())
+            for version, parent in sorted(copies) if parent not in lock]
 
 
 def compare_environment(installed: dict[str, str], lock: dict[str, str],
@@ -412,6 +452,11 @@ def check_build(target_name: str, bundle: Path | None) -> list[str]:
             found = bundle_distributions(bundle)
             notice = inventory_from_notice(SOURCES.read_text(encoding="utf-8"), target_name)
             problems += compare_bundle(found, lock_pins, notice)
+            vendored = vendored_distributions(bundle)
+            problems += compare_vendored(vendored, lock_pins)
+            for name, copies in sorted(vendored.items()):
+                for version, parent in sorted(copies):
+                    print(f"vendored: {name} {version} inside {parent}")
             print(f"{bundle}: {len(found)} packages carry metadata in the bundle")
     print(f"{target.lock_path.relative_to(ROOT).as_posix()}: {len(lock_pins)} pins, "
           f"{len(installed)} distributions installed")
