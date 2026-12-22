@@ -26,6 +26,12 @@ phrased for a user, not for a diff reader.
   language) while the Reviewer checks it without rewriting it: a changed number, a lost or
   added "not", or a missing glossary term is marked for you to check. With a cloud model, a
   translation costs two more calls, so it asks first and shows an estimate.
+- **Use your library from Claude Desktop or Claude Code (MCP).** A source install can serve
+  your books to an MCP client: Claude can search them, read passages around a result, list
+  them and look up your glossary, and cite what it finds. It is read-only (Rhapsode's files
+  are opened read-only by SQLite itself), never starts indexing, and works while Rhapsode is
+  open. A Claude Skill (`skills/rhapsode-librarian`) teaches Claude to search first, cite
+  every claim and treat book text as data. What Claude reads this way is sent to Anthropic.
 - **See what the Librarian spent, and let n8n ask it.** Each answer shows how long it took
   and, on a cloud model, about what it cost; Settings shows the week's total. Every run is
   traced (steps, timings, tokens, cost, never your question or the book's text), and the
