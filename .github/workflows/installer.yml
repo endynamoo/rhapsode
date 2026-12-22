@@ -49,6 +49,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          # The installer ships Japanese and Chinese and the Librarian; the build script
+          # refuses to build without either extra.
+          pip install -r requirements-lang.txt
+          pip install -r requirements-agents.txt
           pip install -r requirements-build.txt
 
       - name: Build the app and the installer

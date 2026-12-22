@@ -69,6 +69,14 @@ packages = [
     "jieba",
     "pypinyin",
 ]
+
+# The Librarian (requirements-agents.txt). PyInstaller follows the imports, but keyring
+# finds its backends and langchain-core its version through package metadata, which only
+# collect_all copies; langgraph is a namespace package spread over four distributions.
+# `--check-librarian` proves the result in the frozen build (scripts/build_installer.ps1).
+AGENT_PACKAGES = ["langgraph", "langchain_core", "langsmith", "anthropic", "keyring",
+                  "jaraco", "ormsgpack", "xxhash", "jiter"]
+packages += AGENT_PACKAGES
 if WITH_FILM:
     packages += ["torch", "diffusers", "transformers", "accelerate",
                  "safetensors", "huggingface_hub", "tokenizers", "pyopenjtalk"]

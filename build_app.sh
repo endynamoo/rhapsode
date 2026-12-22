@@ -11,7 +11,7 @@ fi
 if [ ! -d .venv ]; then
   uv venv -p 3.13 .venv
 fi
-uv pip install --python .venv/bin/python -q -r requirements.txt -r requirements-lang.txt -r requirements-build.txt
+uv pip install --python .venv/bin/python -q -r requirements.txt -r requirements-lang.txt -r requirements-agents.txt -r requirements-build.txt
 
 # ── native helpers ─────────────────────────────────────────────────────
 # build_assets is where the helpers' compiler output goes; it used to be created later,

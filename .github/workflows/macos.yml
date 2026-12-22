@@ -72,6 +72,12 @@ jobs:
             *) echo "the bundle did not report healthy" >&2; exit 1 ;;
           esac
 
+      - name: Check the Librarian runs in the bundle
+        run: |
+          dist/Rhapsode.app/Contents/MacOS/Rhapsode --check-librarian "$RUNNER_TEMP/librarian.json" || true
+          cat "$RUNNER_TEMP/librarian.json"
+          python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['ok'] else 1)" "$RUNNER_TEMP/librarian.json"
+
       - name: Build the DMG
         run: ./scripts/make_dmg.sh
 

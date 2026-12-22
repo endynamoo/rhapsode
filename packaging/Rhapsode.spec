@@ -40,6 +40,12 @@ hiddenimports = [
     "uvicorn.lifespan.off",
 ]
 
+# The Librarian (requirements-agents.txt). PyInstaller follows the imports, but keyring
+# finds its backends and langchain-core its version through package metadata, which only
+# collect_all copies; langgraph is a namespace package spread over four distributions.
+AGENT_PACKAGES = ("langgraph", "langchain_core", "langsmith", "anthropic", "keyring",
+                  "jaraco", "ormsgpack", "xxhash", "jiter")
+
 for package in (
     "onnxruntime",
     "kokoro_onnx",
@@ -64,7 +70,7 @@ for package in (
     "safetensors",
     "huggingface_hub",
     "tokenizers",
-):
+) + AGENT_PACKAGES:
     try:
         package_datas, package_binaries, package_hidden = collect_all(package)
         datas += package_datas
