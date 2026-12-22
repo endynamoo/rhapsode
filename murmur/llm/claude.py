@@ -35,7 +35,9 @@ MIN_OUTPUT_TOKENS = 4096  # every call leaves room for adaptive thinking before 
 
 #: US$ per million tokens: input, output, cache read, cache write (5-minute).
 #: Estimates only; the Console shows what was actually billed.
-PRICES = {"claude-opus-5-5": (4.00, 20.00, 0.20, 5.00)}
+PRICES = {"claude-opus-5-5": (4.00, 20.00, 0.20, 5.00),
+          "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50)}
+# A reply a server-side fallback model wrote is priced at the requested model's rate.
 
 
 def estimate_usd(usage: dict, model: str = DEFAULT_MODEL) -> float | None:

@@ -1,0 +1,89 @@
+{
+  "name": "Rhapsode: digest of every new book",
+  "nodes": [
+    {
+      "parameters": {
+        "triggerOn": "folder",
+        "path": "C:\\Users\\YOU\\Books\\Inbox",
+        "events": ["add"],
+        "options": {}
+      },
+      "name": "New file in the inbox folder",
+      "type": "n8n-nodes-base.localFileTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ $json.path }}",
+        "options": {}
+      },
+      "name": "Read the file",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/api/docs/upload",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Import into Rhapsode",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/api/librarian/run",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ question: 'In five sentences, what is \"' + $json.title + '\" about? Cite the passages.', waitForIndexSeconds: 180 }) }}",
+        "options": { "timeout": 420000 }
+      },
+      "name": "Ask the Librarian",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 0],
+      "credentials": {
+        "httpHeaderAuth": { "id": "", "name": "Rhapsode automation token" }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "you@example.com",
+        "subject": "={{ 'New in your library: ' + $('Import into Rhapsode').item.json.title }}",
+        "emailFormat": "text",
+        "text": "={{ $json.answer + '\\n\\nSources:\\n' + $json.citations.map(c => '- ' + c.title + ': ' + c.text).join('\\n') }}",
+        "options": {}
+      },
+      "name": "Email the digest",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [880, 0]
+    }
+  ],
+  "connections": {
+    "New file in the inbox folder": { "main": [[{ "node": "Read the file", "type": "main", "index": 0 }]] },
+    "Read the file": { "main": [[{ "node": "Import into Rhapsode", "type": "main", "index": 0 }]] },
+    "Import into Rhapsode": { "main": [[{ "node": "Ask the Librarian", "type": "main", "index": 0 }]] },
+    "Ask the Librarian": { "main": [[{ "node": "Email the digest", "type": "main", "index": 0 }]] }
+  },
+  "settings": {}
+}

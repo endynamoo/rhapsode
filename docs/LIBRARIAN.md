@@ -1,6 +1,6 @@
 # Librarian: agents over your library (design)
 
-**Status:** approved 2026-12-21. Refactor done (PRs #192, #200-#206). Phase 1 merged (#207), cloud opt-in merged (#208). Phase 2 built 2026-12-22: approval gate (`interrupt()`, write tools for notes, flashcards and Anki export), Translator and Reviewer handoff, notes/flashcards/glossary store. Phase 2 merged (#209, #210). Paused runs persist in `librarian.db` (SQLite checkpointer, strict serializer: plain data only).
+**Status:** approved 2026-12-21. Refactor done (PRs #192, #200-#206). Phase 1 (#207), cloud opt-in (#208), fixes (#209), phase 2 (#210) and persistent approvals (#211) merged. Phase 3 built 2026-12-22: read-only MCP server (`config.READ_ONLY`: SQLite `mode=ro`), Claude Skill, run traces with OpenTelemetry spans, automation token and `/api/librarian/run` with an n8n example. Cut, as planned: sqlite-vec; the demo GIF is pending a recorded run.
 **Replaces:** TermDesk (`C:\Apps\termdesk\DESIGN.md`). TermDesk's glossary checks, reviewer approval and evals-first approach move here, into an app that already ships.
 **Why:** this is the "You will" list from current AI-engineer postings (multi-step agents with tools, agent handoffs, MCP, prompts and skills, RAG with a vector store, workflow tools, guardrails and human approval, evals and tracing, plain-language explanations), built into a shipped product instead of a demo.
 

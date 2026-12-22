@@ -466,9 +466,22 @@
           <button class="btn-ghost" id="librarianKeySave" type="button">Save key</button>
         </div>
         <p class="librarian-key-state" id="librarianKeyState" role="status" aria-live="polite"></p>
+        <p class="librarian-key-state" id="librarianSpend" hidden></p>
         <div class="librarian-cloud-actions">
           <button class="btn-primary" id="librarianConsent" type="button" hidden>I understand, use it</button>
           <button class="btn-ghost" id="librarianKeyRemove" type="button" hidden>Remove key</button>
+        </div>
+      </div>
+      <div class="librarian-cloud" id="librarianAutomation">
+        <p class="librarian-key-state"><strong>Automations</strong>: let a workflow tool on this computer (n8n, a script) ask the Librarian with a token. It can only ask, never save.</p>
+        <label class="librarian-key-state"><input type="checkbox" id="librarianAutomationCloud"> It may use the cloud model (billed to your key)</label>
+        <div class="librarian-key-row">
+          <input class="field" id="librarianAutomationToken" type="text" readonly hidden aria-label="Automation token">
+        </div>
+        <p class="librarian-key-state" id="librarianAutomationState" role="status" aria-live="polite"></p>
+        <div class="librarian-cloud-actions">
+          <button class="btn-ghost" id="librarianAutomationCreate" type="button">Create token</button>
+          <button class="btn-ghost" id="librarianAutomationRevoke" type="button" hidden>Revoke</button>
         </div>
       </div>
       <div class="setting">

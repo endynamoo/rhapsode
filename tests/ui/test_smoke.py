@@ -481,6 +481,22 @@ class SmokeTests(unittest.TestCase):
         self.assertIn("The source says 1,250.", text)
         httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
 
+    def test_an_automation_token_is_shown_once_and_can_be_revoked(self) -> None:
+        self.open_app()
+        self.page.add_style_tag(content="#firstRun,#translateSetup,#engineSetup{display:none!important}")
+        self.open_settings()
+        self.page.wait_for_selector("#librarianAutomationState:has-text('No token')")
+        self.page.click("#librarianAutomationCreate")
+        field = self.page.locator("#librarianAutomationToken")
+        field.wait_for(state="visible")
+        self.assertTrue(field.input_value().startswith("rla_"))
+        self.assertIn("not shown again", self.page.text_content("#librarianAutomationState") or "")
+        self.page.click("#librarianAutomationRevoke")
+        self.page.wait_for_selector("#librarianAutomationToken", state="hidden")
+        self.assertEqual("", field.input_value())
+        self.assertIn("No token", self.page.text_content("#librarianAutomationState") or "")
+        self.page.locator("#settingsModal [data-close]").first.click()
+
     def test_the_librarian_is_off_then_answers_with_a_citation_that_opens_the_book(self) -> None:
         # Only this test's own setting: the server is shared by the whole suite, and a
         # changed first-run setting here would put a setup card over later tests.

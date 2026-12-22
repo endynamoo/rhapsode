@@ -36,6 +36,69 @@ export function createLibrarianView(deps) {
     const ids = (status.providers || []).map((p) => p.id);
     select.value = ids.includes(current) ? current : (status.provider || 'local');
     renderCloud();
+    renderAutomation();
+  }
+
+  async function renderSpend() {
+    // Only for a model that bills the reader: what the Librarian spent this week.
+    const line = $('#librarianSpend');
+    if (!line) return;
+    line.hidden = true;
+    if (!cloudChoice()) return;
+    try {
+      const { week } = await api('/api/librarian/runs?limit=1');
+      const unpriced = week.unpriced ? `; ${week.unpriced} not estimated (no price for that model)` : '';
+      line.textContent = `This week: ${week.questions} question${week.questions === 1 ? '' : 's'}, about $${week.costUsd.toFixed(2)}${unpriced} (an estimate; your provider's console shows the bill).`;
+      line.hidden = false;
+    } catch (_) { /* another device, or nothing yet */ }
+  }
+
+  // ── Automations (n8n): a token shown once; only its hash is kept ────────────────
+  function paintAutomation(state) {
+    $('#librarianAutomationRevoke').hidden = !state.enabled;
+    $('#librarianAutomationCreate').textContent = state.enabled ? 'Replace token' : 'Create token';
+    $('#librarianAutomationState').textContent = state.enabled
+      ? `A token is active${state.allowCloud ? ' and may use the cloud model' : ' (local model only)'}.`
+      : 'No token: automations cannot ask.';
+  }
+
+  async function renderAutomation() {
+    // A token is shown once, right after it is made; the next time Settings draws, it is gone.
+    const field = $('#librarianAutomationToken');
+    field.value = '';
+    field.hidden = true;
+    try {
+      paintAutomation(await api('/api/librarian/automation'));
+    } catch (_) { $('#librarianAutomation').hidden = true; }   // another device
+  }
+
+  async function createAutomation() {
+    const allowCloud = $('#librarianAutomationCloud').checked;
+    try {
+      const made = await api('/api/librarian/automation', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowCloud }),
+      });
+      const field = $('#librarianAutomationToken');
+      field.value = made.token;
+      field.hidden = false;
+      field.select();
+      paintAutomation(made);
+      $('#librarianAutomationState').textContent += ' Copy it now: it is not shown again.';
+    } catch (err) {
+      toast(err.message || 'The token could not be created', 'error');
+    }
+  }
+
+  async function revokeAutomation() {
+    try {
+      paintAutomation(await api('/api/librarian/automation', { method: 'DELETE' }));
+      const field = $('#librarianAutomationToken');
+      field.value = '';
+      field.hidden = true;
+    } catch (err) {
+      toast(err.message || 'The token could not be revoked', 'error');
+    }
   }
 
   function renderCloud() {
@@ -48,6 +111,7 @@ export function createLibrarianView(deps) {
       : `No key saved. Get one at ${cloud.where}.`;
     $('#librarianConsent').hidden = !(cloud.hasKey && !cloud.consented);
     $('#librarianKeyRemove').hidden = !cloud.hasKey;
+    if (cloud.hasKey) renderSpend();
   }
 
   async function chooseProvider() {
@@ -220,7 +284,9 @@ export function createLibrarianView(deps) {
     result.steps.forEach((step) => {
       steps.append(node('li', step.error ? 'is-error' : '', step.summary));
     });
-    steps.append(node('li', 'librarian-time', `Answered in ${result.seconds} s`));
+    const cost = result.costUsd == null ? ''
+      : ` \u00b7 about ${result.costUsd < 0.01 ? 'under $0.01' : `$${result.costUsd.toFixed(2)}`} on ${result.provider || 'the cloud model'}`;
+    steps.append(node('li', 'librarian-time', `Answered in ${result.seconds} s${cost}`));
     $('#librarianResult').hidden = false;
   }
 
@@ -375,6 +441,8 @@ export function createLibrarianView(deps) {
     });
     $('#librarianConsent').addEventListener('click', consent);
     $('#librarianKeyRemove').addEventListener('click', removeKey);
+    $('#librarianAutomationCreate').addEventListener('click', createAutomation);
+    $('#librarianAutomationRevoke').addEventListener('click', revokeAutomation);
     $('#librarianAsk').addEventListener('click', ask);
     $('#librarianInput').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey) {
