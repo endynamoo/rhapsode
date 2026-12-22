@@ -74,6 +74,8 @@ def status() -> dict:
         "version": POLISH_VERSION,
         "enabled": enabled(),
         "detectors": detectors.available(),
+        # The licence text beside each detector model (S9), for the Settings row.
+        "licences": detectors.licence_states(),
         "last_action": _last_action,
         "last_error": _last_error,
         "faces": faces_enabled(),

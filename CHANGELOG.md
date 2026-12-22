@@ -30,6 +30,15 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Every download now brings its licence, and the app links it:** the voice, the search
+  model, the three stills detectors and the translation engine each save their full licence
+  text beside the files, pinned by revision and checksum like the weights, and every download
+  card in Settings and on first start has a link to it. Before, only the translation model
+  fetched one, a failed fetch was ignored, and the search model wrote just the word
+  "Apache-2.0". A licence that cannot be fetched now fails the download, and weights installed
+  before this show "licence missing" until a download fetches it. `THIRD_PARTY.md` now names
+  YuNet's licence as MIT, the licence of the file the app downloads, and lists where each
+  text comes from (#169, S9).
 - **The licence notice names the versions a release actually ships.** Release builds
   installed whatever PyPI had that day, while `licenses/SOURCES.md` named the versions
   someone had checked by hand, and they had drifted: a fresh install picks up `pillow-heif`

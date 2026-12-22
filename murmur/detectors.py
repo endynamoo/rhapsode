@@ -2,7 +2,7 @@
 
 Two detectors, both small and both permissively licensed:
 
-* **YuNet** (via OpenCV, Apache-2.0) for faces — precise boxes, ~10 ms.
+* **YuNet** (via OpenCV; the model is MIT, see `licences.YUNET`) for faces — precise boxes, ~10 ms.
 * **RTMDet** (Apache-2.0) for people — a box per person, which the anatomy
   check and the pose model both hang off.
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, download
+from . import config, download, licences
 
 FACES_MODEL = "yunet.onnx"
 PERSON_MODEL = "rtmdet-n-person.onnx"
@@ -38,6 +38,17 @@ MODEL_SHA256 = {
     POSE_MODEL: "8ed9cd4724582d00e7978c297472365946277185ecc448d4ad47f4f376ae3208",
 }
 
+#: The licence text each model carries, saved beside it as `<stem>.LICENSE` (the three
+#: share a folder). None of the three source repositories has a licence file; see
+#: `licences` for where each text comes from.
+LICENCES = {
+    FACES_MODEL: licences.YUNET,
+    PERSON_MODEL: licences.RTMDET,
+    POSE_MODEL: licences.RTMPOSE,
+}
+#: The key each one is linked by (/api/licences/<key>).
+LICENCE_KEYS = {"faces": FACES_MODEL, "person": PERSON_MODEL, "pose": POSE_MODEL}
+
 # mmdet's preprocessing: BGR, ImageNet means in BGR order, no rescale.
 _MEAN = np.array([103.53, 116.28, 123.675], dtype=np.float32)
 _STD = np.array([57.375, 57.12, 58.395], dtype=np.float32)
@@ -56,6 +67,7 @@ KEYPOINTS = (
 _lock = threading.Lock()
 _sessions: dict[str, object] = {}
 _download_failed = False
+_licence_failed: dict[str, str] = {}
 _fetch_lock = threading.Lock()
 
 
@@ -71,11 +83,42 @@ def model_path(name: str) -> Path:
     return models_dir() / name
 
 
+def licence_path(name: str) -> Path:
+    return models_dir() / (Path(name).stem + ".LICENSE")
+
+
+def _weights_present(name: str) -> bool:
+    path = model_path(name)
+    return path.exists() and path.stat().st_size > 1024
+
+
+def licence_states() -> list[dict]:
+    """Each detector's licence for the status routes ("missing" beside installed weights)."""
+    out = []
+    for key, name in LICENCE_KEYS.items():
+        entry = licences.describe(key, LICENCES[name], licence_path(name),
+                                  needed=_weights_present(name))
+        entry["error"] = _licence_failed.get(name, "")
+        out.append(entry)
+    return out
+
+
 def _fetch(name: str) -> Path:
-    """Download a detector once; offline machines get a clear error."""
+    """Download a detector once, licence first; offline machines get a clear error.
+
+    A new download fails as a whole when its licence cannot be fetched. Weights that are
+    already on disk without one (installed before the licence was delivered) are still
+    used - polish keeps working offline - and the licence is tried once per run; a
+    failure is kept and shown as "licence missing" in Settings, not swallowed.
+    """
     global _download_failed
     path = model_path(name)
-    if path.exists() and path.stat().st_size > 1024:
+    if _weights_present(name):
+        if name not in _licence_failed:
+            try:
+                licences.ensure(LICENCES[name], licence_path(name), timeout=30)
+            except licences.LicenceMissing as exc:
+                _licence_failed[name] = str(exc)
         return path
     url = MODEL_URLS.get(name)
     if not url:
@@ -85,6 +128,8 @@ def _fetch(name: str) -> Path:
             f"{name} is missing and could not be downloaded — polish needs it."
         )
     try:
+        licences.ensure(LICENCES[name], licence_path(name), timeout=30)
+        _licence_failed.pop(name, None)
         # Timeout, .part file, pinned SHA-256 and an https-only redirect policy.
         download.fetch(url, path, sha256=MODEL_SHA256[name], timeout=60)
     except Exception as exc:  # noqa: BLE001 - surfaced as an app-level error

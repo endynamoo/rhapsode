@@ -57,6 +57,37 @@ def available() -> bool:
     return installed() or bool(config.find_tool("ffmpeg"))
 
 
+def licence_file() -> Path | None:
+    """The licence `_unpack` kept from the pinned archive, if there is one."""
+    for name in ("license", "license-txt", "copying-gplv3"):
+        candidate = install_root() / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def licence_state() -> dict:
+    """The same shape as `licences.describe`, for the Settings row's licence link.
+
+    The text is not fetched on its own: it comes out of the archive, whose SHA-256 is
+    pinned, so whatever `_unpack` kept is the build's own.
+    """
+    path = licence_file()
+    needed = installed()
+    return {
+        "key": "ffmpeg",
+        "component": "ffmpeg",
+        "name": "GPL-3.0",
+        "present": path is not None,
+        "needed": needed,
+        "missing": needed and path is None,
+        "url": "/api/licences/ffmpeg",
+        "path": str(path) if path is not None else "",
+        "source": "https://www.gyan.dev/ffmpeg/builds/",
+        "inherited": "",
+    }
+
+
 def state() -> dict:
     with _lock:
         snapshot = dict(_STATE)
@@ -67,6 +98,7 @@ def state() -> dict:
         version=VERSION,
         path=str(managed_path("ffmpeg") or config.find_tool("ffmpeg") or ""),
         licence="GPL-3.0",
+        licenceFile=licence_state(),
     )
     return snapshot
 

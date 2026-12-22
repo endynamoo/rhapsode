@@ -60,6 +60,9 @@ def health() -> dict:
         # file used to be invisible until ONNX Runtime threw.
         "modelProblem": config.voice_model_problem(),
         "modelDownload": bootstrap.state(),
+        # The licence text beside the weights (S9): a link for Settings, and "missing"
+        # when the weights are on disk without it.
+        "modelLicence": bootstrap.licence_state(),
         # A stranger's install has no weights. The UI uses this to prepare the voice before
         # offering a play button; MURMUR_FIRST_RUN=0 keeps the old behaviour (tests, and
         # anybody who would rather meet it in Settings).

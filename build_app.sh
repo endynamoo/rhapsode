@@ -67,8 +67,14 @@ mkdir -p build_assets/models
 if [ "${MURMUR_BUNDLE_MODELS:-1}" = "1" ]; then
   MODEL_DIR="${MURMUR_HOME:-$HOME/.murmur}/models"
   if [ -f "$MODEL_DIR/kokoro-v1.0.onnx" ] && [ -f "$MODEL_DIR/voices-v1.0.bin" ]; then
-    cp -f "$MODEL_DIR/kokoro-v1.0.onnx" "$MODEL_DIR/voices-v1.0.bin" build_assets/models/
-    echo "Bundling Kokoro-82M weights"
+    # Bundling the weights redistributes them, so their licence text goes in beside them.
+    if [ ! -f "$MODEL_DIR/kokoro-v1.0.LICENSE" ]; then
+      echo "No kokoro-v1.0.LICENSE beside the weights in $MODEL_DIR; run python -m murmur.bootstrap first." >&2
+      exit 1
+    fi
+    cp -f "$MODEL_DIR/kokoro-v1.0.onnx" "$MODEL_DIR/voices-v1.0.bin" \
+      "$MODEL_DIR/kokoro-v1.0.LICENSE" build_assets/models/
+    echo "Bundling Kokoro-82M weights and their licence"
   else
     echo "No weights in $MODEL_DIR — the app will use ~/.murmur/models at runtime."
   fi
