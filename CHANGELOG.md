@@ -20,7 +20,8 @@ phrased for a user, not for a diff reader.
 - **The Librarian can save notes and flashcards, and translate, with your approval.** Ask it
   to note a passage, make flashcards from what it read, or export a deck for Anki: it shows
   you exactly what it would save, which you can edit, and nothing is written until you click
-  Approve. A question waiting on you is still there when you reopen the panel. Ask for a
+  Approve. A question waiting on you is still there when you reopen the panel, and after
+  Rhapsode restarts. Ask for a
   translation of a passage and the Translator drafts it (using your glossary for that
   language) while the Reviewer checks it without rewriting it: a changed number, a lost or
   added "not", or a missing glossary term is marked for you to check. With a cloud model, a
@@ -35,6 +36,11 @@ phrased for a user, not for a diff reader.
 
 ### Security
 
+- **Imported web pages are cleaned with a patched HTML sanitizer** (`lxml_html_clean` 0.4.7 or
+  later), which closes two ways script could survive cleaning.
+- **Saved Librarian questions hold plain data only.** A question waiting for approval is kept
+  in `librarian.db` in your data folder, read back with a strict setting that refuses to
+  rebuild any program object named in the file, so a tampered file cannot run code.
 - **The Librarian's answers, proposals and notes are never kept in the browser cache,** and
   only one question at a time can run on a cloud model, so a stuck page or script cannot start
   many paid requests at once.
