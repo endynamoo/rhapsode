@@ -35,6 +35,9 @@ phrased for a user, not for a diff reader.
 
 ### Security
 
+- **The Librarian's answers, proposals and notes are never kept in the browser cache,** and
+  only one question at a time can run on a cloud model, so a stuck page or script cannot start
+  many paid requests at once.
 - **A device using the remote-access link can read, listen and change reading settings,
   but cannot install or reconfigure anything.** Downloads (voice, translation model,
   stills engine, ffmpeg, search model), connecting a translation server, restarting the

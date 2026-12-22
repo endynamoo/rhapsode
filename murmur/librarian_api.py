@@ -15,6 +15,8 @@ key for it and accepted the notice.
 from __future__ import annotations
 
 import json
+import threading
+from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -115,6 +117,27 @@ def librarian_status(request: Request) -> dict:
             "answering": answering.name, "developerMode": developer}
 
 
+_paid = threading.Lock()
+
+
+@contextmanager
+def _paid_slot(provider):
+    """One question at a time on a model that bills the reader. A page or script on
+    this computer that repeats requests (a stuck retry, a loop) gets a 429, not many
+    paid runs at once. The local model is free and keeps its own pace."""
+    if not getattr(provider, "cloud", True):
+        yield
+        return
+    if not _paid.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail=(
+            "The Librarian is already answering a question with the cloud model; "
+            "wait for that answer first."))
+    try:
+        yield
+    finally:
+        _paid.release()
+
+
 @router.post("/api/librarian/ask")
 def librarian_ask(payload: AskIn, request: Request) -> dict:
     """A plain `def`: the agent makes several model calls, so it runs in the thread pool."""
@@ -131,7 +154,8 @@ def librarian_ask(payload: AskIn, request: Request) -> dict:
     # action, and a question from another device must never wait on it.
     local = access.is_local(request)
     try:
-        result = agent.ask(payload.question, provider, writes=local)
+        with _paid_slot(provider):
+            result = agent.ask(payload.question, provider, writes=local)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except TransportError as exc:
@@ -163,7 +187,8 @@ def librarian_approve(payload: DecisionIn) -> dict:
     if payload.arguments is not None:
         decision["arguments"] = payload.arguments
     try:
-        result = agent.resume(payload.thread, decision, provider)
+        with _paid_slot(provider):
+            result = agent.resume(payload.thread, decision, provider)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=exc.args[0]) from None
     except ValueError as exc:

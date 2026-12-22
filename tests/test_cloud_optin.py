@@ -65,6 +65,82 @@ class Base(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text[:200])
 
 
+class HardeningTests(Base):
+    """2026-12-22 hardening, after the first live run with a real key."""
+
+    def test_no_read_route_anywhere_returns_the_key(self) -> None:
+        """Every GET route the app has, not a list that goes stale as routes are added
+        (the live check on a real key covered 33 of 38; the rest stream media)."""
+        import re
+        from murmur import server
+        from tests.test_search import UNITS, make_doc
+
+        self.save_key()
+        doc = make_doc("Book", UNITS)
+        client = self.client()
+        paths = server.app.openapi()["paths"]
+        checked = 0
+        for path, operations in sorted(paths.items()):
+            if "get" not in operations or path == "/api/events":
+                continue
+            url = re.sub(r"\{doc_id\}", doc["id"], path)
+            url = re.sub(r"\{[^}]+\}", "0", url)
+            with self.subTest(path=path):
+                self.assertNotIn(KEY, client.get(url).text)
+            checked += 1
+        self.assertGreater(checked, 30)
+
+    def test_private_api_responses_are_not_cached_and_all_are_nosniff(self) -> None:
+        client = self.client()
+        for path in ("/api/librarian", "/api/notes", "/api/cards", "/api/glossaries"):
+            with self.subTest(path=path):
+                response = client.get(path)
+                self.assertEqual("no-store", response.headers.get("cache-control"))
+                self.assertEqual("nosniff", response.headers.get("x-content-type-options"))
+        refused = client.post("/api/librarian/ask", json={"question": "q"},
+                              headers={"Origin": "https://evil.example"})
+        self.assertEqual(403, refused.status_code)
+        self.assertEqual("nosniff", refused.headers.get("x-content-type-options"))
+        self.assertEqual("nosniff", client.get("/api/settings").headers.get("x-content-type-options"))
+
+    def test_one_paid_question_at_a_time(self) -> None:
+        import threading
+        from murmur.llm.provider import ChatResult
+
+        store.set_settings({"librarianEnabled": True})
+        entered, release = threading.Event(), threading.Event()
+
+        class Paid:
+            name, cloud, model = "claude", True, "claude-opus-5-5"
+
+            def available(self):
+                return True
+
+            def chat(self, messages, tools=None, **_):
+                entered.set()
+                release.wait(5)
+                return ChatResult(text="An answer.")
+
+        results = {}
+        with mock.patch("murmur.librarian_api._provider", return_value=Paid()):
+            client = self.client()
+            first = threading.Thread(target=lambda: results.update(
+                first=client.post("/api/librarian/ask", json={"question": "One?"})))
+            first.start()
+            self.assertTrue(entered.wait(5))
+            second = client.post("/api/librarian/ask", json={"question": "Two?"})
+            release.set()
+            first.join(10)
+        self.assertEqual(429, second.status_code)
+        self.assertIn("already answering", second.json()["detail"])
+        self.assertEqual(200, results["first"].status_code)
+        # The slot is free again afterwards.
+        with mock.patch("murmur.librarian_api._provider", return_value=Paid()):
+            release.set()
+            self.assertEqual(200, self.client().post("/api/librarian/ask",
+                                                     json={"question": "Three?"}).status_code)
+
+
 class KeyStorageTests(Base):
     def test_the_key_lands_in_the_keychain_and_nowhere_else(self) -> None:
         self.save_key()

@@ -126,6 +126,24 @@ async def access_guard(request: Request, call_next):
     )
 
 
+# Answers, proposals waiting for approval, notes and glossaries carry book text and the
+# reader's own words: never kept in the browser's disk cache.
+_PRIVATE_API = ("/api/librarian", "/api/notes", "/api/cards", "/api/glossaries")
+
+
+@app.middleware("http")
+async def api_headers(request: Request, call_next):
+    """Headers for every API response, refusals included (registered after access_guard,
+    so it wraps it). The page itself sets its own, stricter set in `index`."""
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/api/"):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if path.startswith(_PRIVATE_API):
+            response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.exception_handler(RequestValidationError)
 async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """422s without the submitted values. FastAPI's default puts each bad field's input in
