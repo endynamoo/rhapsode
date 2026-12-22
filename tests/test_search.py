@@ -7,6 +7,7 @@ against SQLite's FTS5.
 """
 from __future__ import annotations
 
+import sys
 import os
 import sqlite3
 import tempfile
@@ -54,6 +55,9 @@ def temp_home():
             finally:
                 search.stop()
                 store.close()
+                librarian = sys.modules.get("murmur.librarian.agent")
+                if librarian is not None:
+                    librarian.close()   # librarian.db, so the folder can be removed
 
 
 def make_doc(title: str, units: list[str], pages: list[int] | None = None, toc: list[dict] | None = None) -> dict:

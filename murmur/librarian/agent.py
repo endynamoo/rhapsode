@@ -25,15 +25,18 @@ The run records each step in plain words (`steps`) for the activity panel.
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from .. import config
 from ..llm.openai_compat import TransportError
 from ..llm.provider import ChatResult, ModelProvider, ToolCall
 from . import grounding, handoff, tools
@@ -323,33 +326,125 @@ def build(provider: ModelProvider, checkpointer=None):
 PENDING_TTL = 24 * 3600.0   # a question left waiting this long is dropped
 MAX_PENDING = 20
 
-_saver: Any = None
-_pending: dict[str, dict] = {}   # thread id -> what the panel shows for a paused run
+DB_NAME = "librarian.db"
 _lock = threading.Lock()
 
 
-def checkpointer():
-    """Where paused runs wait. In memory: a pending approval does not survive a restart."""
-    global _saver
+def _serde():
+    """The strict serializer: a saved checkpoint may hold plain data only.
+
+    LangGraph's default rebuilds objects of any importable class named in a checkpoint;
+    a tampered librarian.db could then construct arbitrary objects on load. The
+    Librarian's state is plain JSON (Claude's blocks are stored as the dicts the SDK
+    sends), so nothing outside LangGraph's own safe types is allowed back in, and there
+    is no pickle fallback.
+    """
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    return JsonPlusSerializer(pickle_fallback=False, allowed_json_modules=None,
+                              allowed_msgpack_modules=None)
+
+
+class _Waiting:
+    """Paused runs (the checkpointer) and the list of questions waiting for the reader,
+    kept in librarian.db in the data folder, so a pending approval survives a restart.
+    Without the optional SQLite checkpointer, both live in memory instead."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.memory: dict[str, dict] | None = None
+        self.conn: sqlite3.Connection | None = None
+        try:
+            from langgraph.checkpoint.sqlite import SqliteSaver
+        except ImportError:
+            self.saver = InMemorySaver(serde=_serde())
+            self.memory = {}
+            return
+        home.mkdir(parents=True, exist_ok=True)
+        path = home / DB_NAME
+        # The checkpointer's own connection (it serializes access with its own lock), and
+        # a second one for the waiting list, so their transactions never interleave.
+        self.saver = SqliteSaver(sqlite3.connect(path, check_same_thread=False, timeout=15),
+                                 serde=_serde())
+        self.saver.setup()
+        self.conn = sqlite3.connect(path, check_same_thread=False, timeout=15)
+        with self.conn:
+            self.conn.execute("CREATE TABLE IF NOT EXISTS librarian_pending ("
+                              "thread TEXT PRIMARY KEY, entry TEXT NOT NULL, "
+                              "created REAL NOT NULL)")
+
+    def put(self, entry: dict) -> None:
+        if self.memory is not None:
+            self.memory[entry["thread"]] = entry
+            return
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO librarian_pending VALUES (?, ?, ?)",
+                              (entry["thread"], json.dumps(entry), entry["created"]))
+
+    def take(self, thread: str) -> dict | None:
+        """Remove and return a waiting entry (the caller holds _lock: one claim wins)."""
+        if self.memory is not None:
+            return self.memory.pop(thread, None)
+        with self.conn:
+            row = self.conn.execute("SELECT entry FROM librarian_pending WHERE thread = ?",
+                                    (thread,)).fetchone()
+            self.conn.execute("DELETE FROM librarian_pending WHERE thread = ?", (thread,))
+        return json.loads(row[0]) if row else None
+
+    def all(self) -> list[dict]:
+        if self.memory is not None:
+            return [dict(entry) for entry in self.memory.values()]
+        rows = self.conn.execute("SELECT entry FROM librarian_pending").fetchall()
+        return [json.loads(row[0]) for row in rows]
+
+    def close(self) -> None:
+        for conn in (self.conn, getattr(self.saver, "conn", None)):
+            if conn is not None:
+                conn.close()
+
+
+_waiting: _Waiting | None = None
+
+
+def _store() -> _Waiting:
+    """The waiting store for the current data folder (tests switch folders)."""
+    global _waiting
     with _lock:
-        if _saver is None:
-            _saver = InMemorySaver()
-        return _saver
+        if _waiting is None or _waiting.home != config.HOME:
+            if _waiting is not None:
+                _waiting.close()
+            _waiting = _Waiting(config.HOME)
+        return _waiting
+
+
+def close() -> None:
+    """Close librarian.db (app shutdown; tests switching data folders). Reopened on use."""
+    global _waiting
+    with _lock:
+        if _waiting is not None:
+            _waiting.close()
+            _waiting = None
+
+
+def checkpointer():
+    """Where paused runs wait: librarian.db, or memory without the optional package."""
+    return _store().saver
 
 
 def _forget(thread: str) -> None:
+    waiting = _store()
     with _lock:
-        _pending.pop(thread, None)
-    checkpointer().delete_thread(thread)
+        waiting.take(thread)
+    waiting.saver.delete_thread(thread)
 
 
 def _expire() -> None:
     cutoff = time.time() - PENDING_TTL
-    with _lock:
-        old = [t for t, p in _pending.items() if p["created"] < cutoff]
-        if len(_pending) - len(old) > MAX_PENDING:
-            ordered = sorted(_pending, key=lambda t: _pending[t]["created"])
-            old += ordered[:len(_pending) - len(old) - MAX_PENDING]
+    entries = _store().all()
+    old = [e["thread"] for e in entries if e["created"] < cutoff]
+    fresh = sorted((e for e in entries if e["created"] >= cutoff), key=lambda e: e["created"])
+    if len(fresh) > MAX_PENDING:
+        old += [e["thread"] for e in fresh[:len(fresh) - MAX_PENDING]]
     for thread in set(old):
         _forget(thread)
 
@@ -357,8 +452,7 @@ def _expire() -> None:
 def pending() -> list[dict]:
     """Paused questions, newest first, for the panel."""
     _expire()
-    with _lock:
-        return sorted((dict(p) for p in _pending.values()), key=lambda p: -p["created"])
+    return sorted(_store().all(), key=lambda p: -p["created"])
 
 
 def _finish(graph, out: dict, config: dict, thread: str, question: str,
@@ -369,8 +463,9 @@ def _finish(graph, out: dict, config: dict, thread: str, question: str,
         values = graph.get_state(config).values
         entry = {"thread": thread, "question": question, "provider": provider.name,
                  "approval": paused[0].value, "created": time.time()}
+        waiting = _store()
         with _lock:
-            _pending[thread] = entry
+            waiting.put(entry)
         return {"status": "needs_approval", "thread": thread, "question": question,
                 "approval": paused[0].value, "steps": values.get("steps") or [],
                 "usage": values.get("usage") or {},
@@ -424,14 +519,15 @@ def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
     {"decision": "approve" | "decline", "arguments": {...edited...}?}."""
     # Claimed at once, under the lock: a second click, a second tab or a resent request
     # finds nothing waiting, so one proposal is carried out at most once.
+    waiting = _store()
     with _lock:
-        entry = _pending.pop(str(thread or ""), None)
+        entry = waiting.take(str(thread or ""))
     if entry is None:
         raise KeyError("That question is no longer waiting; ask it again.")
 
     def put_back(error: Exception) -> Exception:
         with _lock:
-            _pending[entry["thread"]] = entry
+            waiting.put(entry)
         return error
 
     if entry["provider"] != provider.name:
@@ -478,7 +574,5 @@ def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
 
 def decline_all() -> None:
     """Drop every paused run (used when the Librarian is switched off)."""
-    with _lock:
-        threads = list(_pending)
-    for thread in threads:
-        _forget(thread)
+    for entry in _store().all():
+        _forget(entry["thread"])

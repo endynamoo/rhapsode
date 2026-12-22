@@ -45,6 +45,10 @@ def release(reason: str = "quit") -> dict:
     step("voice", engine.engine.unload)
     step("search", lambda: search.stop(timeout=2.0))
     step("store", store.close)
+    # Only if the Librarian ran: importing it here would load LangGraph just to quit.
+    librarian = sys.modules.get("murmur.librarian.agent")
+    if librarian is not None:
+        step("librarian", librarian.close)
     _RELEASED.set()
     _log(reason, steps)
     return steps
