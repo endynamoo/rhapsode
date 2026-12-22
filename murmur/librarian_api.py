@@ -164,6 +164,19 @@ def librarian_ask(payload: AskIn, request: Request) -> dict:
     return result
 
 
+@router.get("/api/librarian/runs", dependencies=[Depends(deps.require_local)])
+def librarian_runs(limit: int = 50) -> dict:
+    """Recent runs (ids, timings, tokens, estimated cost; never text) and spend totals."""
+    import time
+
+    from .librarian import trace
+
+    now = time.time()
+    midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    return {"runs": trace.recent(limit), "today": trace.totals(midnight),
+            "week": trace.totals(now - 7 * 86400)}
+
+
 @router.get("/api/librarian/pending", dependencies=[Depends(deps.require_local)])
 def librarian_pending() -> dict:
     """Questions paused on a proposal (a note, flashcards, an export) the reader has not

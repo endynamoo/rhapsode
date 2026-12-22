@@ -38,6 +38,19 @@ export function createLibrarianView(deps) {
     renderCloud();
   }
 
+  async function renderSpend() {
+    // Only for a model that bills the reader: what the Librarian spent this week.
+    const line = $('#librarianSpend');
+    if (!line) return;
+    line.hidden = true;
+    if (!cloudChoice()) return;
+    try {
+      const { week } = await api('/api/librarian/runs?limit=1');
+      line.textContent = `This week: ${week.questions} question${week.questions === 1 ? '' : 's'}, about $${week.costUsd.toFixed(2)} (an estimate; your provider's console shows the bill).`;
+      line.hidden = false;
+    } catch (_) { /* another device, or nothing yet */ }
+  }
+
   function renderCloud() {
     const cloud = cloudChoice();
     $('#librarianCloud').hidden = !cloud;
@@ -48,6 +61,7 @@ export function createLibrarianView(deps) {
       : `No key saved. Get one at ${cloud.where}.`;
     $('#librarianConsent').hidden = !(cloud.hasKey && !cloud.consented);
     $('#librarianKeyRemove').hidden = !cloud.hasKey;
+    if (cloud.hasKey) renderSpend();
   }
 
   async function chooseProvider() {
@@ -220,7 +234,9 @@ export function createLibrarianView(deps) {
     result.steps.forEach((step) => {
       steps.append(node('li', step.error ? 'is-error' : '', step.summary));
     });
-    steps.append(node('li', 'librarian-time', `Answered in ${result.seconds} s`));
+    const cost = result.costUsd == null ? ''
+      : ` \u00b7 about ${result.costUsd < 0.01 ? 'under $0.01' : `$${result.costUsd.toFixed(2)}`} on ${result.provider || 'the cloud model'}`;
+    steps.append(node('li', 'librarian-time', `Answered in ${result.seconds} s${cost}`));
     $('#librarianResult').hidden = false;
   }
 

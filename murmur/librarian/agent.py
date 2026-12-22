@@ -39,7 +39,7 @@ from langgraph.types import Command, interrupt
 from .. import config
 from ..llm.openai_compat import TransportError
 from ..llm.provider import ChatResult, ModelProvider, ToolCall
-from . import grounding, handoff, tools
+from . import grounding, handoff, tools, trace
 
 MAX_ROUNDS = 4
 # A whole question, all rounds included. Each model call has its own timeout too; this
@@ -138,7 +138,12 @@ def build(provider: ModelProvider, checkpointer=None):
             # tool call and its result (a write answered after the reader approves), an
             # order the Messages API rejects.
             messages = messages + [{"role": "user", "content": NUDGE}]
-        reply = provider.chat(messages, tools=offered, max_tokens=700)
+        with trace.span("librarian.model", provider=provider.name,
+                        round=int(state.get("rounds") or 0), tools=offered is not None) as span:
+            reply = provider.chat(messages, tools=offered, max_tokens=700)
+            if span is not None:
+                for key, value in reply.usage.items():
+                    span.set_attribute(f"librarian.{key}", int(value or 0))
         usage = dict(state.get("usage") or {})
         for key, value in reply.usage.items():
             usage[key] = usage.get(key, 0) + int(value or 0)
@@ -198,7 +203,9 @@ def build(provider: ModelProvider, checkpointer=None):
                         pending.append({"callId": call.id, **handoff.propose(
                             call.arguments, retrieved, provider)})
                         continue
-                    result, more, spent = handoff.run(call.arguments, retrieved, provider)
+                    with trace.span("librarian.handoff", target=str(
+                            call.arguments.get("target_lang", ""))[:8]):
+                        result, more, spent = handoff.run(call.arguments, retrieved, provider)
                     steps.extend(more)
                     reviews.append(result)
                     for key, value in spent.items():
@@ -221,7 +228,8 @@ def build(provider: ModelProvider, checkpointer=None):
                     error = str(exc)
             else:
                 try:
-                    result = tools.run(call.name, call.arguments)
+                    with trace.span("librarian.tool", tool=call.name):
+                        result = tools.run(call.name, call.arguments)
                 except tools.ToolError as exc:
                     error = str(exc)
                 except Exception as exc:  # noqa: BLE001 - reported to the model, not raised
@@ -249,6 +257,8 @@ def build(provider: ModelProvider, checkpointer=None):
         answer = interrupt({"callId": item["callId"], "tool": item["tool"],
                             "arguments": item["arguments"], "preview": item["preview"]})
         choice = answer.get("decision") if isinstance(answer, dict) else None
+        with trace.span("librarian.approval", tool=item["tool"], decision=str(choice)[:10]):
+            pass
         started = time.perf_counter()
         title = item["preview"]["title"]
         result, error = None, None
@@ -364,10 +374,15 @@ class _Waiting:
         path = home / DB_NAME
         # The checkpointer's own connection (it serializes access with its own lock), and
         # a second one for the waiting list, so their transactions never interleave.
-        self.saver = SqliteSaver(sqlite3.connect(path, check_same_thread=False, timeout=15),
-                                 serde=_serde())
+        saver_conn = sqlite3.connect(path, check_same_thread=False, timeout=15)
+        # A paused run holds the question and the passages read; once it is answered or
+        # dropped its rows are deleted, and secure_delete overwrites them rather than
+        # leaving them in free pages (see `scrub`).
+        saver_conn.execute("PRAGMA secure_delete = ON")
+        self.saver = SqliteSaver(saver_conn, serde=_serde())
         self.saver.setup()
         self.conn = sqlite3.connect(path, check_same_thread=False, timeout=15)
+        self.conn.execute("PRAGMA secure_delete = ON")
         with self.conn:
             self.conn.execute("CREATE TABLE IF NOT EXISTS librarian_pending ("
                               "thread TEXT PRIMARY KEY, entry TEXT NOT NULL, "
@@ -397,7 +412,20 @@ class _Waiting:
         rows = self.conn.execute("SELECT entry FROM librarian_pending").fetchall()
         return [json.loads(row[0]) for row in rows]
 
+    def scrub(self) -> None:
+        """Fold the write-ahead log back into the file and empty it, so the deleted rows
+        of a finished run are gone from disk, not waiting in the log to be overwritten."""
+        conn = getattr(self.saver, "conn", None)
+        if conn is None:
+            return
+        try:
+            with self.saver.lock:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass   # busy (another reader): the next finished run scrubs again
+
     def close(self) -> None:
+        self.scrub()
         for conn in (self.conn, getattr(self.saver, "conn", None)):
             if conn is not None:
                 conn.close()
@@ -424,6 +452,7 @@ def close() -> None:
         if _waiting is not None:
             _waiting.close()
             _waiting = None
+    trace.close()
 
 
 def checkpointer():
@@ -436,6 +465,7 @@ def _forget(thread: str) -> None:
     with _lock:
         waiting.take(thread)
     waiting.saver.delete_thread(thread)
+    waiting.scrub()
 
 
 def _expire() -> None:
@@ -466,15 +496,24 @@ def _finish(graph, out: dict, config: dict, thread: str, question: str,
         waiting = _store()
         with _lock:
             waiting.put(entry)
+        seconds = round(time.perf_counter() - started, 2)
+        row = trace.record(thread, provider, "needs_approval", seconds, values.get("usage") or {},
+                           values.get("steps") or [], {"pending": len(values.get("pending") or [])})
         return {"status": "needs_approval", "thread": thread, "question": question,
                 "approval": paused[0].value, "steps": values.get("steps") or [],
-                "usage": values.get("usage") or {},
-                "seconds": round(time.perf_counter() - started, 2)}
+                "usage": values.get("usage") or {}, "costUsd": row["costUsd"],
+                "seconds": seconds}
     _forget(thread)
     result = dict(out["result"])
     result["status"] = "answered"
     result["seconds"] = round(time.perf_counter() - started, 2)
     result["question"] = question
+    row = trace.record(thread, provider, "answered", result["seconds"], result.get("usage") or {},
+                       result.get("steps") or [],
+                       {"citations": len(result.get("citations") or []),
+                        "ungrounded": len(result.get("ungrounded") or []),
+                        "reviews": len(result.get("reviews") or [])})
+    result["costUsd"] = row["costUsd"]
     # Said by the app, not left to the model: a small model may ignore the tool's note.
     still = tools.still_indexing()
     if still:
@@ -506,12 +545,27 @@ def ask(question: str, provider: ModelProvider, *, writes: bool = False) -> dict
         "deadline": _now() + ASK_DEADLINE, "writes": bool(writes), "pending": [], "reviews": [],
     }
     graph = build(provider, checkpointer())
+    with trace.span("librarian.run", provider=provider.name, kind="ask", writes=bool(writes)):
+        try:
+            out = graph.invoke(state, config)
+        except BaseException as exc:
+            _trace_failure(graph, config, thread, provider, started, exc)
+            _forget(thread)
+            raise
+        return _finish(graph, out, config, thread, question, provider, started)
+
+
+def _trace_failure(graph, config: dict, thread: str, provider, started: float,
+                   exc: BaseException) -> None:
+    """A failed run is traced too: what it had done and spent before it stopped. The
+    error is kept as its class name only (messages can quote book text)."""
     try:
-        out = graph.invoke(state, config)
-    except BaseException:
-        _forget(thread)
-        raise
-    return _finish(graph, out, config, thread, question, provider, started)
+        values = graph.get_state(config).values
+    except Exception:  # noqa: BLE001 - the trace must not hide the real error
+        values = {}
+    trace.record(thread, provider, f"error:{type(exc).__name__}"[:40],
+                 time.perf_counter() - started, values.get("usage") or {},
+                 values.get("steps") or [])
 
 
 def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
@@ -553,8 +607,10 @@ def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
     if edited is not None:
         payload["arguments"] = edited
     try:
-        out = graph.invoke(Command(resume=payload), config)
+        with trace.span("librarian.run", provider=provider.name, kind="resume", decision=choice):
+            out = graph.invoke(Command(resume=payload), config)
     except TransportError as exc:
+        _trace_failure(graph, config, entry["thread"], provider, started, exc)
         # The write may have happened before the model failed: say so, or the reader
         # asks again and saves it twice.
         done = [step["summary"].removeprefix("You approved: ") for step in
@@ -566,7 +622,8 @@ def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
             raise TransportError(f"Saved: {'; '.join(done)}. Then the Librarian could not "
                                  f"finish: {exc}", status=exc.status) from exc
         raise
-    except BaseException:
+    except BaseException as exc:
+        _trace_failure(graph, config, entry["thread"], provider, started, exc)
         _forget(entry["thread"])
         raise
     return _finish(graph, out, config, entry["thread"], entry["question"], provider, started)
