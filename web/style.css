@@ -2073,6 +2073,10 @@ body.focus .focus-exit { display: inline-flex; }
 .librarian-approval-card { display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
   padding-top: 8px; border-top: 1px solid var(--line); }
 .librarian-approval-actions { display: flex; gap: 8px; }
+.librarian-review { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 4px; }
+.librarian-draft { white-space: pre-wrap; line-height: 1.6; margin: 6px 0; }
+.librarian-issues { margin: 4px 0 0 18px; font-size: 0.92em; display: grid; gap: 4px; }
+.librarian-issues .is-high strong { color: var(--warn, #c47f00); }
 .librarian-activity { margin-top: 14px; font-size: 0.9em; }
 .librarian-activity ol { margin: 8px 0 0 18px; }
 .librarian-activity .is-error { color: var(--warn, #c47f00); }

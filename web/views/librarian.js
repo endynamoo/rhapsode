@@ -179,6 +179,30 @@ export function createLibrarianView(deps) {
       answer.append(node('p', 'librarian-warning',
         'Some citations do not match a passage the Librarian read; they are greyed out.'));
     }
+    (result.reviews || []).forEach((review) => {
+      const card = node('section', 'librarian-review');
+      card.append(node('h3', 'librarian-sub', review.glossary
+        ? `Translation (${review.targetLang}, glossary \u201c${review.glossary}\u201d)` : `Translation (${review.targetLang})`));
+      card.append(node('p', 'librarian-draft', review.draft));
+      if (review.needsHuman) {
+        card.append(node('p', 'librarian-warning', review.reviewComplete
+          ? 'The Reviewer marked something for you to check before you rely on this.'
+          : 'The Reviewer could not finish its check: read this draft against the original.'));
+      }
+      if (review.issues.length) {
+        const list = node('ul', 'librarian-issues');
+        review.issues.forEach((issue) => {
+          const item = node('li', issue.severity === 'high' ? 'is-high' : '');
+          item.append(node('strong', null, `${issue.type}${issue.span ? `: \u201c${issue.span}\u201d` : ''}`));
+          if (issue.suggestion) item.append(node('span', null, ` ${issue.suggestion}`));
+          list.append(item);
+        });
+        card.append(list);
+      } else {
+        card.append(node('p', 'librarian-approval-why', 'The Reviewer found no issues.'));
+      }
+      answer.append(card);
+    });
     const sources = $('#librarianSources');
     sources.replaceChildren();
     result.citations.forEach((citation) => {
@@ -242,6 +266,14 @@ export function createLibrarianView(deps) {
           && c.back === approval.arguments.cards[i].back);
         return same ? null : { deck: approval.arguments.deck, cards };
       };
+    } else if (approval.tool === 'translate_passage') {
+      const p = approval.preview;
+      const quote = node('blockquote', null, p.passage);
+      quote.prepend(node('strong', null, `${p.book}: `));
+      const cost = p.estimateUsd != null ? `, about $${p.estimateUsd < 0.01 ? '0.01 or less' : p.estimateUsd.toFixed(2)}` : '';
+      box.append(quote, node('p', null,
+        `Into ${p.language}${p.glossary ? ` with your glossary \u201c${p.glossary}\u201d` : ''}. `
+        + `The Translator drafts and the Reviewer checks: ${p.calls} more calls to the cloud model${cost}, billed to your key.`));
     } else {
       box.append(node('p', null, 'The file goes to your exports folder.'));
     }

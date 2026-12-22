@@ -449,6 +449,38 @@ class SmokeTests(unittest.TestCase):
         self.assertIn("Saved your note.", self.page.text_content("#librarianAnswer") or "")
         httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
 
+    def test_a_reviewed_translation_shows_the_draft_and_what_to_check(self) -> None:
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+        self.open_app()
+        self.page.add_style_tag(content="#firstRun,#translateSetup,#engineSetup{display:none!important}")
+        self.page.route("**/api/librarian", lambda route: route.fulfill(json={
+            "enabled": True, "installed": True, "ready": True, "reason": "", "provider": "local",
+            "providers": [{"id": "local", "name": "On this computer", "cloud": False}]}))
+        self.page.route("**/api/librarian/pending", lambda route: route.fulfill(json={"pending": []}))
+        self.page.route("**/api/librarian/ask", lambda route: route.fulfill(json={
+            "status": "answered", "question": "q", "seconds": 2, "grounded": True,
+            "answer": "Here is the translation.", "citations": [], "ungrounded": [], "steps": [],
+            "reviews": [{"cite": "x:0", "targetLang": "es", "glossary": None, "needsHuman": True,
+                         "reviewComplete": True, "draft": "Pagó <b>1.520</b> libras.",
+                         "issues": [{"type": "number", "span": "1.520", "severity": "high",
+                                     "suggestion": "The source says 1,250.", "confidence": 0.7,
+                                     "glossary_term": None, "source": "check"}]}]}))
+        self.open_settings()
+        self.page.click("#setLibrarian")
+        self.page.wait_for_selector("#setLibrarian[aria-checked='true']")
+        self.page.locator("#settingsModal [data-close]").first.click()
+        self.page.wait_for_selector("#settingsModal", state="hidden")
+        self.page.click("#librarianBtn")
+        self.page.fill("#librarianInput", "Translate the ledger line")
+        self.page.click("#librarianAsk")
+        self.page.wait_for_selector("#librarianResult:not([hidden])")
+        text = self.page.text_content("#librarianAnswer") or ""
+        self.assertIn("Pagó <b>1.520</b> libras.", text, "the draft is shown as text")
+        self.assertEqual(0, self.page.locator("#librarianAnswer .librarian-draft b").count())
+        self.assertIn("for you to check", text)
+        self.assertIn("The source says 1,250.", text)
+        httpx.put(f"{self.base}/api/settings", json={"librarianEnabled": False}, timeout=10)
+
     def test_the_librarian_is_off_then_answers_with_a_citation_that_opens_the_book(self) -> None:
         # Only this test's own setting: the server is shared by the whole suite, and a
         # changed first-run setting here would put a setup card over later tests.

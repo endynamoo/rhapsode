@@ -17,6 +17,14 @@ phrased for a user, not for a diff reader.
   Librarian did" to see each search it ran. It uses the model server on this computer. A
   citation the Librarian did not actually read is greyed out instead of trusted, and text
   inside a book is never followed as an instruction.
+- **The Librarian can save notes and flashcards, and translate, with your approval.** Ask it
+  to note a passage, make flashcards from what it read, or export a deck for Anki: it shows
+  you exactly what it would save, which you can edit, and nothing is written until you click
+  Approve. A question waiting on you is still there when you reopen the panel. Ask for a
+  translation of a passage and the Translator drafts it (using your glossary for that
+  language) while the Reviewer checks it without rewriting it: a changed number, a lost or
+  added "not", or a missing glossary term is marked for you to check. With a cloud model, a
+  translation costs two more calls, so it asks first and shows an estimate.
 - **Local or cloud AI for the Librarian is your choice.** Settings > Librarian model: "On this
   computer" (private, free, less accurate) or Claude with your own API key (much better answers;
   your question and the passages it reads are sent to Anthropic). The key is checked with

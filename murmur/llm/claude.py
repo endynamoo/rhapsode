@@ -32,6 +32,22 @@ DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 REQUEST_TIMEOUT = 60.0  # seconds for one model call
 
+#: US$ per million tokens: input, output, cache read, cache write (5-minute).
+#: Estimates only; the Console shows what was actually billed.
+PRICES = {"claude-opus-5-5": (4.00, 20.00, 0.20, 5.00)}
+
+
+def estimate_usd(usage: dict, model: str = DEFAULT_MODEL) -> float | None:
+    """Dollars for a usage dict (the four token counts), or None for an unknown model."""
+    prices = PRICES.get(model)
+    if prices is None:
+        return None
+    price_in, price_out, price_read, price_write = prices
+    return (int(usage.get("input_tokens", 0)) * price_in
+            + int(usage.get("output_tokens", 0)) * price_out
+            + int(usage.get("cache_read_input_tokens", 0)) * price_read
+            + int(usage.get("cache_creation_input_tokens", 0)) * price_write) / 1e6
+
 
 def enabled() -> bool:
     return os.environ.get("MURMUR_DEV_CLAUDE", "").strip() == "1"
@@ -152,6 +168,7 @@ def check_key(key: str) -> str:
 
 class ClaudeProvider:
     name = "claude"
+    cloud = True   # each call costs the reader money: extra calls go through approval
 
     def __init__(self, model: str | None = None, effort: str = "medium", client=None,
                  api_key: str | None = None) -> None:

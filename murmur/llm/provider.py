@@ -87,6 +87,7 @@ class LocalProvider:
     """A model server on this machine (llama.cpp, LM Studio, Ollama's /v1)."""
 
     name = "local"
+    cloud = False
 
     def __init__(self, resolve: Callable[[], Endpoint | None] | None = None) -> None:
         self._resolve = resolve or _default_resolve
