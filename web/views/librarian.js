@@ -1,6 +1,8 @@
-// The Librarian panel (docs/LIBRARIAN.md, phase 1): ask a question about your books,
-// get a short answer whose citations open the reader at the cited sentence, and see
-// what the agent did, step by step, in plain words.
+// The Librarian panel (docs/LIBRARIAN.md): ask a question about your books, get a short
+// answer whose citations open the reader at the cited sentence, and see what the agent
+// did, step by step, in plain words. When the Librarian proposes a write (a note,
+// flashcards, an export), the run pauses and the panel shows exactly what would be
+// written; nothing is saved until the reader approves, possibly after editing it.
 //
 // Model output and book text are untrusted: everything here is built with
 // textContent and createElement, never innerHTML.
@@ -125,6 +127,7 @@ export function createLibrarianView(deps) {
   function open() {
     $('#librarianModal').hidden = false;
     refresh();
+    showPending();
     setTimeout(() => $('#librarianInput').focus(), 0);
   }
 
@@ -197,6 +200,110 @@ export function createLibrarianView(deps) {
     $('#librarianResult').hidden = false;
   }
 
+  // ── Approvals ──────────────────────────────────────────────────────────────────
+  function field(labelText, value) {
+    const label = node('label', null, labelText);
+    const area = document.createElement('textarea');
+    area.className = 'field';
+    area.value = value;
+    label.append(area);
+    return [label, area];
+  }
+
+  function renderApproval(paused) {
+    const { approval, thread } = paused;
+    const box = $('#librarianApproval');
+    box.replaceChildren();
+    const title = node('h3', null, approval.preview.title);
+    title.id = 'librarianApprovalTitle';
+    box.append(title, node('p', 'librarian-approval-why',
+      'The Librarian proposes this. Nothing is saved unless you approve it; you can edit it first.'));
+    let edited = () => null;   // the reader's version, or null when unchanged
+    if (approval.tool === 'save_note') {
+      const quote = node('blockquote', null, approval.preview.passage);
+      quote.prepend(node('strong', null, `${approval.preview.book}: `));
+      const [label, area] = field('Note', approval.arguments.text);
+      box.append(quote, label);
+      edited = () => (area.value === approval.arguments.text ? null
+        : { cite: approval.arguments.cite, text: area.value });
+    } else if (approval.tool === 'save_flashcards') {
+      const areas = approval.arguments.cards.map((card, i) => {
+        const row = node('div', 'librarian-approval-card');
+        const [frontLabel, front] = field(`Card ${i + 1}: front`, card.front);
+        const [backLabel, back] = field('Back', card.back);
+        row.append(frontLabel, backLabel);
+        box.append(row);
+        return [front, back];
+      });
+      edited = () => {
+        const cards = approval.arguments.cards.map((card, i) => ({
+          front: areas[i][0].value, back: areas[i][1].value, cite: card.cite }));
+        const same = cards.every((c, i) => c.front === approval.arguments.cards[i].front
+          && c.back === approval.arguments.cards[i].back);
+        return same ? null : { deck: approval.arguments.deck, cards };
+      };
+    } else {
+      box.append(node('p', null, 'The file goes to your exports folder.'));
+    }
+    const actions = node('div', 'librarian-approval-actions');
+    const yes = node('button', 'btn-primary', 'Approve');
+    const no = node('button', 'btn-ghost', 'Decline');
+    yes.type = 'button';
+    no.type = 'button';
+    yes.addEventListener('click', () => decide(thread, 'approve', edited()));
+    no.addEventListener('click', () => decide(thread, 'decline', null));
+    actions.append(yes, no);
+    box.append(actions);
+    box.hidden = false;
+    $('#librarianResult').hidden = true;
+    yes.focus();
+  }
+
+  function show(result) {
+    if (result.status === 'needs_approval') {
+      $('#librarianState').textContent = '';
+      renderApproval(result);
+      return;
+    }
+    $('#librarianApproval').hidden = true;
+    $('#librarianState').textContent = '';
+    renderAnswer(result);
+  }
+
+  async function decide(thread, decision, edited) {
+    if (busy) return;
+    busy = true;
+    const buttons = [...$('#librarianApproval').querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
+    $('#librarianState').textContent = decision === 'approve' ? 'Saving, then finishing the answer…' : 'Finishing the answer…';
+    const body = { thread, decision };
+    if (edited) body.arguments = edited;
+    try {
+      show(await api('/api/librarian/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }));
+    } catch (err) {
+      $('#librarianState').textContent = err.message || 'That could not be saved.';
+      buttons.forEach((b) => { b.disabled = false; });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function showPending() {
+    // A question left waiting (the panel was closed) is shown again when it reopens.
+    if (!$('#librarianApproval').hidden) return;
+    try {
+      const { pending } = await api('/api/librarian/pending');
+      if (pending && pending.length) {
+        $('#librarianInput').value = pending[0].question;
+        renderApproval(pending[0]);
+      }
+    } catch (_) { /* another device, or the Librarian is off: nothing to show */ }
+  }
+
   async function ask() {
     const input = $('#librarianInput');
     const question = input.value.trim();
@@ -206,6 +313,7 @@ export function createLibrarianView(deps) {
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     $('#librarianResult').hidden = true;
+    $('#librarianApproval').hidden = true;
     $('#librarianState').textContent = 'Reading your books…';
     try {
       const result = await api('/api/librarian/ask', {
@@ -213,8 +321,7 @@ export function createLibrarianView(deps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question }),
       });
-      $('#librarianState').textContent = '';
-      renderAnswer(result);
+      show(result);
     } catch (err) {
       $('#librarianState').textContent = err.message || 'The Librarian could not answer.';
     } finally {

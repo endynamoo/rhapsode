@@ -43,6 +43,17 @@ def _sdk():
     return anthropic
 
 
+def _request_block(block: Any) -> Any:
+    """A response block as the SDK itself would send it back: plain JSON, so the agent's
+    state can be saved by a checkpointer (a reply can wait for the reader's approval) and
+    replayed unchanged, thinking blocks and their signatures included."""
+    dump = getattr(block, "model_dump", None)
+    if dump is None:
+        return block
+    return dump(exclude_unset=True, mode="json", by_alias=True,
+                exclude=getattr(block, "__api_exclude__", None))
+
+
 def to_claude(messages: list[dict]) -> tuple[str, list[dict]]:
     """(system text, Messages API messages) from the agent's OpenAI-shaped history."""
     system: list[str] = []
@@ -236,4 +247,4 @@ class ClaudeProvider:
                   "max_tokens": "max_tokens"}.get(response.stop_reason or "", "end_turn")
         return ChatResult(text=text, tool_calls=calls, usage=counts, stop_reason=reason,
                           model=response.model,
-                          raw=list(response.content))  # replayed unchanged next turn
+                          raw=[_request_block(block) for block in response.content])

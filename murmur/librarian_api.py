@@ -15,6 +15,7 @@ key for it and accepted the notice.
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -30,6 +31,13 @@ NOTICE = ("With {name}, your question and the passages the Librarian reads from 
 
 class AskIn(BaseModel):
     question: str = Field(..., max_length=2000)
+
+
+class DecisionIn(BaseModel):
+    thread: str = Field(..., max_length=64)
+    decision: Literal["approve", "decline"]
+    # The reader's edit of the proposal; checked like the model's own arguments.
+    arguments: dict | None = None
 
 
 class ConsentIn(BaseModel):
@@ -119,10 +127,46 @@ def librarian_ask(payload: AskIn, request: Request) -> dict:
     from .librarian import agent
     from .llm.openai_compat import TransportError
 
+    # Only the person at this computer may be offered writes: approving one is a local
+    # action, and a question from another device must never wait on it.
+    local = access.is_local(request)
     try:
-        result = agent.ask(payload.question, provider)
+        result = agent.ask(payload.question, provider, writes=local)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TransportError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    result["provider"] = provider.name
+    return result
+
+
+@router.get("/api/librarian/pending", dependencies=[Depends(deps.require_local)])
+def librarian_pending() -> dict:
+    """Questions paused on a proposal (a note, flashcards, an export) the reader has not
+    answered yet, so the panel can show them again after it was closed."""
+    from .librarian import agent
+
+    return {"pending": agent.pending()}
+
+
+@router.post("/api/librarian/approve", dependencies=[Depends(deps.require_local)])
+def librarian_approve(payload: DecisionIn) -> dict:
+    """The reader's decision on a proposal. The paused run continues from where it
+    stopped: the write happens (or not), then the Librarian finishes its answer."""
+    _require_enabled()
+    from .librarian import agent
+    from .llm.openai_compat import TransportError
+
+    provider = _provider(True)
+    decision = {"decision": payload.decision}
+    if payload.arguments is not None:
+        decision["arguments"] = payload.arguments
+    try:
+        result = agent.resume(payload.thread, decision, provider)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=exc.args[0]) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     except TransportError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     result["provider"] = provider.name
