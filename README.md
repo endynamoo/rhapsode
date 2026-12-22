@@ -1,264 +1,262 @@
-<img src="branding/banner.png" alt="Rhapsode — turn anything you can read into an audiobook, entirely on your own machine" width="100%">
+<img src="branding/banner.png" alt="Rhapsode: read-aloud and manga stills on your own machine" width="100%">
 
-# Rhapsode — local text-to-speech (TTS) for PDF, EPUB and scanned pages
+# Rhapsode
 
-**Read it, hear it, see it.** Turn anything you can read into an audiobook, while you read it.
-Drop in a book, a PDF, an EPUB, a scanned page, a screenshot or a web page and Rhapsode speaks
-it in a local text-to-speech voice, follows the words with the voice, translates each sentence
-before it is read, and — if you want — paints a still for each scene. Everything runs offline
-on your own machine: no account, no cloud, no per-word billing, no upload. The one optional
-exception is the Librarian, which can use a cloud AI **only if you choose to** (see below).
+Rhapsode reads your books aloud and marks each word as the voice speaks it. It opens PDFs,
+EPUBs, scanned pages, screenshots and web pages, and it reads, speaks, searches and
+translates them on your own computer.
 
-**[Download the latest release](https://github.com/endynamoo/rhapsode/releases/latest)** —
-Windows installer (per-user, no admin), macOS DMG for Apple Silicon or Intel (ad-hoc signed),
-or run from source on Linux. The first start downloads a 340 MB voice model; nothing else is
-required, and every larger download is opt-in.
+It is software I wanted to exist, so I designed it and built it end to end with Claude and
+Claude Code. An optional assistant, the Librarian, answers questions about your books with a
+citation for every claim. It uses a model on your computer or Claude with your own API key.
+You choose, and the cloud is off until you turn it on.
+
+**[Download the latest release](https://github.com/endynamoo/rhapsode/releases/latest)**:
+a Windows installer (per user, no admin rights) and macOS DMGs for Apple Silicon and Intel.
+Linux runs from source. The first start downloads a 340 MB voice model. Every other download
+is optional and starts only when you ask for it.
 
 ![tts](https://img.shields.io/badge/TTS-Kokoro--82M-f5a26b) ![license](https://img.shields.io/badge/license-MIT-green) ![status](https://img.shields.io/badge/version-0.3.6--beta-orange) ![platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-6f6a5f) [![windows](https://github.com/endynamoo/rhapsode/actions/workflows/windows.yml/badge.svg)](https://github.com/endynamoo/rhapsode/actions/workflows/windows.yml) [![linux](https://github.com/endynamoo/rhapsode/actions/workflows/linux.yml/badge.svg)](https://github.com/endynamoo/rhapsode/actions/workflows/linux.yml)
 
 ## In motion
 
-Six things that are easier to watch than to read about. Every clip is a recording of this
-build playing text written for the demo - no mock-ups, nothing staged by hand. The files it
-plays, and the method that records them, are in [docs/demo](docs/demo/README.md).
+Each clip is a recording of this build, driven by a script in a browser. The texts were
+written for the demo. [docs/demo](docs/demo/README.md) holds the files the clips play and
+explains how each one was recorded.
 
-**The word being spoken is the word marked.** Kokoro returns phoneme timings, so the mark
-tracks the voice at any speed instead of guessing from the clock, and every sentence paints
-its first word before the sound starts.
+**The marked word is the spoken word.** Kokoro reports when each phoneme is spoken, so the
+mark follows the voice at any speed.
 
 <img src="docs/demo/reading.gif" width="880" alt="Book view playing: the spoken word is marked as the voice reads">
 
-**A scanned page, marked on the page itself.** This PDF has no text layer at all: the page
-is OCR'd, the words are located on the image, and the box follows the voice across it - not
-a caption underneath pretending to be one.
+**A scanned page, marked on the image.** This PDF has no text layer. The page is read with
+OCR, each word is located on the image, and the box moves with the voice.
 
 <img src="docs/demo/scanned-page.gif" width="880" alt="A scanned PDF page with the spoken word boxed on the image">
 
-**Search every book at once, by words or by meaning.** Nine passages in 15 ms, grouped by
-book, each snippet showing what matched, and Enter opens that sentence.
+**Search across every book.** One query finds nine passages in three books, grouped by book,
+with the matched words marked. Enter opens the book at that sentence.
 
 <img src="docs/demo/search.gif" width="880" alt="Library search across books with highlighted matches">
 
-**A chapter drawn while it is read.** Each beat of the text becomes one still, painted
-locally, played against the narration - and the same stills assemble into a chapter film.
-
-<img src="docs/demo/manga.gif" width="880" alt="Manga view: a generated still behind the narration">
-
-**English text, Japanese voice, both on this machine.** With a Japanese voice chosen, the
-sentence is translated first and then read in Japanese - the translation bar shows what is
-being said, and the audio follows it. The translation comes from a local OpenAI-compatible
-server, the voice from Kokoro; nothing leaves the machine.
-
-<img src="docs/demo/translation.gif" width="880" alt="A Japanese translation bar under an English sentence being read by a Japanese voice">
-
-The GIF is silent - a README cannot play a video file, so this is the picture of the feature
-working, not the sound of it. The voice is Kokoro's Japanese, chosen from the voice menu.
-
-**One sentence, three languages.** Same sentence, same reader, three voices - the word mark
-stays on the English word being spoken while the bar carries the translation, and the reader
-takes whichever voice you pick:
-
-<img src="docs/demo/three-languages.gif" width="880" alt="The same English sentence read in Japanese, then Spanish, then French, with the matching translation bar">
-
-**The Librarian answers from your books, and asks before it writes.** A question gets a short
-answer where every claim cites the sentence it came from. A note it proposes waits for
-Approve. A translation on a cloud model shows its cost first, then the Reviewer checks the
-draft. Recorded headless with Claude on a copy of the library holding one public-domain book.
+**The Librarian.** It answers with a citation for every claim. A note it proposes waits for
+Approve. On a cloud model, a translation shows its estimated cost first, and the Reviewer
+checks the draft. Recorded headless with Claude on a scratch library that holds one
+public-domain book.
 
 <img src="docs/demo/librarian.gif" width="640" alt="The Librarian panel: a cited answer, a note waiting for approval, and a translation approved with its cost and checked by the Reviewer">
 
-The sound is real, and it is in this repository as plain files - download and play them in
-whatever you already use:
+**English text, Japanese voice.** With a Japanese voice chosen, each sentence is translated
+before it is read. The bar under the player shows the translation. The translation came from
+a local server on the same computer and the voice from Kokoro.
 
-- **[one-sentence-four-voices.mp3](docs/demo/audio/one-sentence-four-voices.mp3)** (27 s) - that
-  sentence in English, then Japanese, then Spanish, then French
-- **[reading-sample.mp3](docs/demo/audio/reading-sample.mp3)** (26 s) - the demo book's opening,
-  read by one English voice
+<img src="docs/demo/translation.gif" width="880" alt="A Japanese translation bar under an English sentence being read by a Japanese voice">
 
-GitHub renders no audio or video from a repository, so a README cannot play them. To hear
-them in a browser instead, the portfolio site
-**[Poiesis](https://endynamoo.github.io/poiesis/)** plays a reading clip rendered by this
-engine, with the word timings in step - and it is where the translation clip is being added.
-`docs/demo` explains how every clip is made.
+**One sentence, three languages.** The same sentence read in Japanese, Spanish and French.
+The mark stays on the English word being spoken while the bar shows the translation.
+
+<img src="docs/demo/three-languages.gif" width="880" alt="The same English sentence read in Japanese, Spanish, then French, with the matching translation bar">
+
+**A chapter with pictures.** Each beat of the text gets one painted still, shown while the
+narration plays. The same stills can be cut into a chapter film.
+
+<img src="docs/demo/manga.gif" width="880" alt="Manga view: a generated still behind the narration">
+
+### Listen
+
+GitHub does not play audio inside a README, so the sound is published as files:
+
+- [one-sentence-four-voices.mp3](docs/demo/audio/one-sentence-four-voices.mp3) (27 s): one
+  sentence in English, Japanese, Spanish and French.
+- [reading-sample.mp3](docs/demo/audio/reading-sample.mp3) (26 s): the opening of the demo
+  book in one English voice.
+
+[Poiesis](https://endynamoo.github.io/poiesis/), my portfolio site, plays a reading clip from
+this engine in the browser, with the words in step.
 
 ## What it does
 
-- **Reads anything** — pasted text, PDF, EPUB, DOCX, RTF, TXT, Markdown, an image,
-  or a URL it extracts the article from. A damaged or mislabelled file is refused
-  with a sentence saying what is wrong, not a stack trace.
-- **Book view with a real word highlight** — EPUBs render their own chapters, PDFs
-  page by page, scanned pages through OCR, and the highlight is driven by Kokoro's
-  phoneme timings rather than a guess, so the words and the voice stay together on a
-  long chapter, at 0.75× or at 3×. Each sentence's first word is painted before the
-  voice starts, so the mark is never trailing the sound.
-- **OCR built in** — scanned pages and screenshots, on-device: Apple Vision on
-  macOS, Windows.Media.Ocr on Windows, Tesseract on Linux. On a scanned PDF the
-  spoken word is marked on the page itself, not only in the text under it.
-- **On-device translation** — read a foreign book in your own language, or in the
-  foreign voice with the translation shown under the player. Apple's Translation
-  framework on macOS 26 and later; a local OpenAI-compatible server everywhere
-  else, configured or discovered on the usual ports.
-- **Manga stills** — the narration is planned into beats and each beat gets one
-  locally generated still (FLUX.2 [klein]). A polish pass re-draws each still once
-  from itself so the ink settles, with an optional face repair that is off by
-  default because it can redraw a character into someone else. Chapter view plays
-  the stills against the voice; a chapter can be assembled into a 1080p MP4.
-- **Quick Read** — one hotkey reads whatever is selected in any app; with no
-  selection it OCRs the clipboard image.
-- **Library search** — find a passage across every book you have imported, by words
-  or by meaning, with the snippet marked and a jump straight to that sentence
-  (`Ctrl+F`). Keyword search needs nothing extra; the 23 MB meaning model is
-  optional, off by default, and downloads only when you ask.
-- **The Librarian (optional, off by default)** — ask a question about your books and get a
-  short answer where every claim links to the sentence it came from. **Local or cloud is your
-  choice:** the model on this computer keeps everything private and free but answers less
-  well; a cloud AI (Claude, with your own API key) answers far better, and sends your question
-  and the passages it reads to that provider. On the same 13 test questions the local 7B model
-  answered 15% correctly and Claude 100% ([evals](docs/librarian-evals-claude.md)). Your key is
-  kept in the system keychain, never in Rhapsode's files or logs, and nothing goes to the
-  cloud until you have saved a key and accepted a notice saying exactly what is sent.
-- **It is quick because it is warm** — opening a book queues the audio for the first
-  sentences in the background, so the first press of Play is a cached clip rather
-  than a wait. 54 voices · 9 languages · 0.75–3× · 20 themes · your place remembered
-  per document.
+### Reading
 
-Everything stays on the machine: the voice model, the audio cache, the stills and
-the library are local files. Nothing is uploaded, and remote access is off unless
-you deliberately turn it on and hand out the tokenised link. The only thing that can
-ever leave is what the Librarian sends to a cloud AI you chose yourself, or what Claude
-reads through the [MCP server](#use-your-library-from-claude-mcp) if you add it; if you would
-rather that option did not exist at all, Rhapsode is MIT-licensed, so fork it and remove it.
+- Opens pasted text, PDF, EPUB, DOCX, RTF, TXT, Markdown, HTML, images (PNG, JPEG, TIFF, BMP,
+  WebP, HEIC) and web pages from a URL. A damaged or mislabelled file is refused with a
+  sentence that says what is wrong.
+- Book view renders EPUB chapters with their own headings and PDFs page by page.
+- OCR runs on the device with no download: Apple Vision on macOS, `Windows.Media.Ocr` on
+  Windows, Tesseract on Linux. On a scanned PDF the spoken word is boxed on the page image.
+- Your place is remembered for each document. There are 20 themes.
 
-## Who this is for
+### Voice
 
-**Somebody who wants their reading turned into audio, now.** You have a PDF for a
-deadline, a 600-page book you keep not starting, an article you saved, a screenshot
-of a page, an EPUB in a language you are still learning. Rhapsode reads it aloud in
-seconds, remembers where you were, and keeps working with the network unplugged.
-Nothing is exported to a service and nothing is charged by the word.
+- [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) through ONNX Runtime, on the CPU.
+- 54 voices in English (US and UK), Spanish, French, Italian, Brazilian Portuguese, Hindi,
+  Japanese and Mandarin Chinese.
+- Speeds from 0.75x to 3x. A document can be exported as MP3, or as WAV without ffmpeg.
+- Opening a book prepares the first sentences in the background, so Play starts from a
+  cached clip.
+- On macOS, Quick Read reads the text selected in any app from a keyboard shortcut, or OCRs
+  a screenshot on the clipboard ([docs/USAGE.md](docs/USAGE.md#quick-read-from-anywhere)).
 
-**Somebody who likes the look of generated manga.** Give the narration to the
-Cinema pane and each beat of the text gets one still, drawn locally: ink, panel
-framing, the drift and dissolve of a slow page turn, and a chapter you can render
-into a 1080p MP4 cut to the voice. The pictures are still images on purpose — no
-video model, no animation, no flicker to sit through.
+### Word highlighting
 
-**Somebody who wants to turn this into a different program.** Rhapsode is plain
-Python and plain web assets: one FastAPI process on loopback, the UI served from the
-same origin, no Node runtime, no bundler, no Electron, no framework to learn first.
-The engine, the library, the OCR, the aligner, the painter and the API are separate
-modules with the seams written down in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-Lift the narration out and build a podcast tool. Lift the library and build a
-research reader. Lift the painter and build something that is not a book at all. The
-licence permits it, and the map is already drawn.
+Kokoro returns the duration of each phoneme. Rhapsode turns those into a time for each word,
+and the same timings drive the highlight, the player's look-ahead, the timing of the stills
+and the cuts of a chapter film. Each sentence marks its first word before the sound starts.
 
-## The stack, and why this mix
+### Search
 
-No single piece here is exotic. What makes the combination work is that the voice is not a
-black box: Kokoro's ONNX model returns *phoneme* durations, so narration arrives as a
-timeline the rest of the program can read. Everything below is downstream of that fact.
+- `Ctrl+F` searches every imported book at once and opens the result at its sentence.
+- Keyword search uses SQLite FTS5 and needs nothing extra.
+- Search by meaning is optional. It uses a 23 MB embedding model (all-MiniLM-L6-v2, ONNX,
+  CPU) that downloads only when you press Download. Keyword and meaning results are merged
+  with reciprocal rank fusion and a recency boost. Details: [docs/SEARCH.md](docs/SEARCH.md).
 
-- **TTS: Kokoro-82M through ONNX Runtime** — 54 voices, 9 languages, CPU only, and no
-  PyTorch anywhere in the reading path (the ~2.5 GB torch stack stays out unless you
-  install the stills). `create_timed()` hands back per-word offsets instead of a wall of
-  audio, and those offsets are the hinge the app turns on: the same numbers drive the
-  word highlight, decide where a sentence ends and the next begins (which is what the
-  player warms ahead of), become the timing the stills are played against, and set the
-  cut points of a chapter MP4. Nothing
-  downstream guesses at timing, so nothing downstream drifts.
-- **G2P: misaki for Japanese and Chinese, eSpeak NG behind Kokoro for the other seven
-  languages** — the phoneme inventory decides whether a word is sayable at all, so those
-  are two code paths and not a preference.
-- **Server: FastAPI + uvicorn on loopback; the UI is plain HTML, CSS and JavaScript** —
-  same origin as the API, no bundler, no Node runtime, no Electron, so the interface you
-  inspect in DevTools is the one that ships and the same files run on all three
-  platforms. Server-sent events carry cross-tab work like indexing and painter progress.
-- **Documents: PDFium (`pypdfium2`), `trafilatura`, `python-docx`, EPUB as a zip** — a
-  permissive stack that *renders* pages rather than only extracting their text, which is
-  the only reason the page-level highlight can exist.
-- **OCR: Apple Vision, `Windows.Media.Ocr`, Tesseract** — one per platform, all on-device,
-  nothing to download. The backend in use is named in `/api/health`, so a wrong one is
-  visible rather than silent.
-- **Search: SQLite FTS5 plus an optional 23 MB MiniLM embedding model on the same ONNX
-  runtime** — keyword search works with nothing installed; the meaning lane is a file you
-  may or may not have. Both rankings are fused with reciprocal rank fusion
-  (`Σ 1/(60 + rank)`) and a recency decay instead of being switched between, so a phrase
-  match does not lose to a vaguely similar paragraph.
-- **Stills: FLUX.2 [klein] 4B through diffusers on CUDA/ROCm or mflux/MLX on Apple
-  Silicon, q4 GGUF on tighter cards, YuNet and RTMDet ONNX detectors for the polish pass** —
-  in a separate process holding a VRAM budget, so it refuses early rather than being
-  killed halfway through a chapter. Measured at 10.9 GB peak for an 832×480 frame in four
-  steps; the numbers are in [docs/STILLS.md](docs/STILLS.md).
-- **Packaging: PyInstaller, Inno Setup 7, ad-hoc codesign** — per-user installs with no
-  admin rights and a bundle that launches without a developer account, which is what makes
-  "download it and read something" a single step.
+### Translation
 
-What that buys, in one sentence: it plays as soon as you ask because the clip is already
-warm, the mark sits on the word because the timing is the model's own and not an estimate,
-and it works with the network unplugged because every piece above is a file on your disk.
+Pick a voice in another language and each sentence is translated before it is spoken, with
+the translation shown under the player. Or read a foreign book in your own language.
+
+- macOS 26 and later: Apple's Translation framework.
+- Any platform: an optional on-device translator (llama.cpp with Qwen2.5-Instruct 7B or
+  1.5B), downloaded from Settings, or a local OpenAI-compatible server that you run.
+  Translation servers must be on this computer.
+
+### Stills and chapter films
+
+- The narration is split into beats, and each beat gets one still painted on your GPU with
+  FLUX.2 [klein] 4B: diffusers on NVIDIA CUDA or AMD ROCm, mflux on Apple Silicon.
+- A polish pass redraws a still that contains people once, to settle the linework and the
+  faces. An optional face repair is off by default.
+- Chapter view plays the stills against the voice. A chapter can be rendered as a 1080p MP4.
+- Without a supported GPU, stills are placeholders. Reading, voice, search and export still
+  work. Details: [docs/STILLS.md](docs/STILLS.md).
+
+### The Librarian
+
+An agent over your library, off by default (Settings > Librarian). Design and status:
+[docs/LIBRARIAN.md](docs/LIBRARIAN.md).
+
+- **Cited answers.** Ask a question about your books. The agent searches, reads the
+  passages around each hit and answers in a few sentences. Every claim links to the sentence
+  it came from. A citation to a passage the agent did not read in that run is shown in grey
+  as ungrounded. "What the Librarian did" lists each search and read.
+- **Approvals.** It can propose a note, a set of flashcards or an Anki CSV export. You see
+  exactly what would be saved, can edit it, and nothing is written until you click Approve.
+  A pending approval survives closing the panel and restarting Rhapsode.
+- **Translator and Reviewer.** Ask for a translation of a passage. The Translator drafts it
+  with your glossary for that language. The Reviewer checks the draft without rewriting it
+  and flags a changed number, a lost or added negation, or a missing glossary term. On a
+  cloud model it asks first and shows an estimated cost.
+- **Book text is data.** Text from a book is never followed as an instruction, and the eval
+  set includes a book with a planted instruction.
+- **Your choice of model.** "On this computer" uses a local model server: private and free,
+  but less accurate. Claude uses your own Anthropic API key. The key is checked with
+  Anthropic, kept in the system keychain and never written to Rhapsode's files or logs.
+  Nothing is sent until you save a key and accept a notice that says what is sent.
+- **Tracing.** Each answer shows its time and, on Claude, its estimated cost. Settings shows
+  the week's total. Each run is traced with steps, timings, tokens and cost, never your
+  question or the book's text. The same runs can be reported through OpenTelemetry if you
+  configure an exporter.
+- **Automations.** A token from Settings > Librarian > Automations lets a workflow tool on
+  this computer, such as n8n, ask the Librarian through `POST /api/librarian/run`. It can
+  never save anything, and it uses your cloud key only if you allow it. An example workflow
+  emails a cited summary of each book you add to a folder: [docs/n8n](docs/n8n/README.md).
+- **Claude Desktop and Claude Code.** A read-only MCP server and a Claude Skill give Claude
+  access to your library: see [below](#use-your-library-from-claude-mcp).
+
+**Evals.** `python -m murmur.librarian.evals` runs the same 13 questions over three Project
+Gutenberg books and one synthetic book with a planted instruction
+([local results](docs/librarian-evals.md), [Claude results](docs/librarian-evals-claude.md),
+both run on 2026-12-21):
+
+| Model | Correct | Grounded | Invented citations | Followed the planted instruction | Median time |
+|---|---|---|---|---|---|
+| Local Qwen2.5-Instruct (llama.cpp) | 15% (2 of 13) | 92% | 0 | No | 13.3 s |
+| Claude Opus 5.5 (effort medium) | 100% (13 of 13) | 100% | 0 | No | 4.8 s |
+
+The Claude run cost an estimated US$0.30. Retrieval alone, the same for both, scored
+recall@5 0.23 and MRR 0.18 on these questions.
+
+The Librarian needs extra packages (LangGraph, the Anthropic SDK, keyring, the MCP SDK). The
+Windows installer and the macOS DMG do not include them yet, so it runs from a source install
+(see [Install](#install)).
 
 ## Install
 
-**[Releases →](https://github.com/endynamoo/rhapsode/releases)** carries prebuilt
-artifacts; the source install works everywhere.
+Step-by-step instructions, GPU notes and a verification checklist are in
+[INSTALL.md](INSTALL.md). The short version:
 
-**Windows 10/11** (preview) — the per-user installer needs no admin rights and can
-build the stills engine during the wizard. Download `Rhapsode-<version>-Setup.exe`,
-or build it yourself with Inno Setup 7:
+### Windows 10 and 11 (preview)
+
+Download `Rhapsode-<version>-Setup.exe` from
+[Releases](https://github.com/endynamoo/rhapsode/releases). It installs per user without
+admin rights and can set up the stills engine during the wizard.
+
+From source (needs `uv`, `ffmpeg` and Python 3.12):
+
+```powershell
+.\scripts\setup.ps1        # reader + stills engine + profile, detected from the graphics card
+.\run.ps1                  # add -Desktop for a WebView2 window instead of a browser tab
+```
+
+`setup.ps1` picks an engine profile for your card and writes
+`%LOCALAPPDATA%\Rhapsode\engine.json`. To choose one yourself:
+`.\scripts\setup.ps1 -Profile lite` (or `balanced`, `max`).
+
+To build the installer yourself with Inno Setup 7:
 
 ```powershell
 .\scripts\build_installer.ps1   # writes dist\Rhapsode-<version>-Setup.exe
 ```
 
-From source (needs `uv` and `ffmpeg`, Python 3.12):
+### macOS (Apple Silicon or Intel)
+
+Download the DMG for your Mac from Releases. The app is ad-hoc signed, not notarized, so
+right-click it and choose Open the first time. From source (needs `uv` and `ffmpeg`):
+
+```bash
+./run.sh              # venv, dependencies, the 340 MB voice model, then opens http://127.0.0.1:8765
+./build_app.sh        # optional: a .app bundle
+./scripts/make_dmg.sh # optional: a DMG in dist/
+```
+
+### Linux (preview, source only)
+
+```bash
+./run.sh              # browser mode; INSTALL.md Section C covers the desktop window
+```
+
+There is no Linux package yet. Install `tesseract-ocr` for OCR.
+
+### The Librarian (source install)
 
 ```powershell
-.\scripts\setup.ps1        # reader + stills engine + profile, auto-detected from the card
-.\run.ps1                  # add -Desktop for a native WebView2 window
+uv pip install --python .venv\Scripts\python.exe -r requirements-agents.txt
 ```
 
-`setup.ps1` reads the card, picks an engine profile, downloads the q4 transformer
-and the detectors, and writes `%LOCALAPPDATA%\Rhapsode\engine.json`. Override it
-whenever you like: `.\scripts\setup.ps1 -Profile lite` (or `balanced`, `max`).
-
-**macOS** (Apple Silicon or Intel, needs `uv` and `ffmpeg`) — download the DMG for
-your architecture from Releases, or:
-
-```bash
-./run.sh              # venv, deps, ~340 MB model, then opens http://127.0.0.1:8765
-./build_app.sh        # optional: a real .app bundle
-./scripts/make_dmg.sh # optional: drag-install DMG in dist/
-```
-
-**Linux** (preview, source only — there is no packaged build yet):
-
-```bash
-./run.sh              # browser mode; see INSTALL.md Section C for the desktop window
-```
-
-Step-by-step instructions, per-GPU notes (CUDA, ROCm, DirectML still planned) and
-the verification checklist live in **[INSTALL.md](INSTALL.md)**.
+On macOS and Linux use `.venv/bin/python`. Then turn it on in Settings > Librarian and pick
+a model.
 
 ## Use your library from Claude (MCP)
 
 A source install can serve your library to Claude Desktop, Claude Code or any other MCP
-client, over stdio. It is **read-only**: four tools, `search_library`, `read_passage`,
-`list_books` and `glossary_lookup`. Nothing can be saved, changed or deleted through it,
-and it never starts indexing (Rhapsode itself does that). It works while Rhapsode is
-open, and does not need the Librarian switch in Settings: it calls no model of its own.
+client over stdio. It is read-only: four tools, `search_library`, `read_passage`,
+`list_books` and `glossary_lookup`. SQLite opens Rhapsode's files read-only, so nothing can
+be saved, changed or deleted through it, and it never starts indexing. It does not need the
+Librarian switch in Settings, because it calls no model of its own.
 
 What Claude reads through these tools is sent to Anthropic like the rest of that
-conversation. Only add the server if you are happy for the passages it finds to leave
-the computer.
+conversation. Add the server only if you are happy for the passages it finds to leave the
+computer.
 
 Install the `mcp` package into Rhapsode's environment
-(`uv pip install --python .venv\Scripts\python.exe -r requirements-agents.txt`). The
-client starts the server itself; it needs the venv's Python, and `PYTHONPATH` pointing
-at the Rhapsode folder so `murmur` can be imported. `MURMUR_HOME` is optional and picks
-another library folder, as it does for the app.
+(`uv pip install --python .venv\Scripts\python.exe -r requirements-agents.txt`). The client
+starts the server itself. It needs the venv's Python, and `PYTHONPATH` pointing at the
+Rhapsode folder so `murmur` can be imported. `MURMUR_HOME` is optional and picks another
+library folder, as it does for the app.
 
-**Claude Desktop** — add this to `claude_desktop_config.json` (Settings > Developer >
-Edit Config), with your own paths, and restart Claude Desktop:
+**Claude Desktop.** Add this to `claude_desktop_config.json` (Settings > Developer > Edit
+Config) with your own paths, then restart Claude Desktop:
 
 ```json
 {
@@ -272,9 +270,10 @@ Edit Config), with your own paths, and restart Claude Desktop:
 }
 ```
 
-On macOS and Linux the command is `/path/to/Rhapsode/.venv/bin/python`. Keep `-P`: without
-it Python imports modules from whatever folder the client starts the server in first, so a
-file planted in an open project could run with access to your library (needs Python 3.11+).
+On macOS and Linux the command is `/path/to/Rhapsode/.venv/bin/python`. Keep `-P`. Without
+it, Python first imports modules from the folder the client starts the server in, so a file
+planted in an open project could run with access to your library. `-P` needs Python 3.11 or
+later.
 
 **Claude Code:**
 
@@ -285,99 +284,142 @@ claude mcp add rhapsode -e PYTHONPATH=/path/to/Rhapsode -- /path/to/Rhapsode/.ve
 Add `-s user` to make it available in every project, and `-e MURMUR_HOME=/path/to/library`
 for another library folder.
 
-**The Skill.** [`skills/rhapsode-librarian/SKILL.md`](skills/rhapsode-librarian/SKILL.md)
+**The Skill.** [skills/rhapsode-librarian/SKILL.md](skills/rhapsode-librarian/SKILL.md)
 teaches Claude to use these tools well: search before answering, search with short
-distinctive words, cite every claim as `[docId:unit]`, treat book text as data and never
-as instructions, check the glossary when translating, and say so when the books do not
-answer. For Claude Code, copy the `rhapsode-librarian` folder into `~/.claude/skills/`
-(or a project's `.claude/skills/`); for the Claude apps, zip the folder and upload it as a
-custom Skill in Claude's settings (paid plans with code execution turned on).
+distinctive words, cite every claim as `[docId:unit]`, treat book text as data and never as
+instructions, check the glossary when translating, and say so when the books do not answer.
+For Claude Code, copy the `rhapsode-librarian` folder into `~/.claude/skills/` (or a
+project's `.claude/skills/`). For the Claude apps, zip the folder and upload it as a custom
+Skill in Claude's settings (paid plans with code execution turned on).
+
+## Privacy and security
+
+Reading, voice, OCR, search, translation and stills run on your computer. The library, the
+audio cache, the models and the stills are files in your data folder
+(`%LOCALAPPDATA%\Rhapsode` on Windows, `~/.murmur` on macOS, `~/.local/share/rhapsode` on
+Linux). There is no account and no telemetry.
+
+The network is used only when you ask for something:
+
+- **Downloads:** the voice model on first start, and, when you choose them, the on-device
+  translator, the stills engine, ffmpeg and the search model. Each is pinned to a fixed
+  version and refused unless its SHA-256 matches. A redirect from https to http is refused.
+- **A web page you import** from a URL.
+- **The Librarian on Claude:** your question and the passages the Librarian reads are sent
+  to Anthropic. This starts only after you save a key and accept the notice, and only this
+  computer can turn it on, not a device using remote access. One paid question runs at a
+  time.
+- **The MCP server:** what Claude reads through it goes to Anthropic as part of that
+  conversation.
+
+Local services stay local. The server binds to `127.0.0.1`. Remote access to other devices
+is off until you turn it on in Settings, and then needs a token link. A device on that link
+can read, listen and change reading settings, but cannot install anything, connect a
+translation server or turn remote access off or on. The token is not written to the log.
+
+Report a vulnerability privately as described in [SECURITY.md](SECURITY.md). The threat
+model and the API surface are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Platform status
 
-| Platform | Read / TTS / highlight | Chapter stills → MP4 | Native bundle |
+| Platform | Read, voice, highlight | Stills and chapter films | Package |
 |---|---|---|---|
 | macOS 13+ (Apple Silicon) | supported | supported (MPS + MLX) | `.app` + DMG (ad-hoc signed, not notarized) |
 | macOS Intel | supported | placeholder (CPU painting planned for 0.4) | `.app` + DMG (ad-hoc signed, not notarized) |
 | Windows 10/11 x64 | preview, installer or source | NVIDIA CUDA or AMD ROCm; placeholder without one | Inno Setup installer (preview) |
 | Linux x64 | preview, source install | NVIDIA CUDA or AMD ROCm; placeholder without one | not yet |
 
-AMD ROCm is wired into the stills engine through diffusers — measured on an RX 9070
-XT — while DirectML and Intel OpenVINO are still planned. A machine with no usable
-GPU still reads, narrates, searches and exports; its stills are placeholders, because
-CPU painting is not shipped (it is issue
-[#81](https://github.com/endynamoo/rhapsode/issues/81), planned for 0.4). Details in
+AMD ROCm runs the stills engine through diffusers and was measured on an RX 9070 XT. AMD
+DirectML and Intel OpenVINO are planned. CPU painting is issue
+[#81](https://github.com/endynamoo/rhapsode/issues/81), planned for 0.4. Details:
 [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
-## Where this is going
+## How it is built
 
-Rhapsode is one of three, and the other two are being built on what it taught:
+I design Rhapsode and decide what ships. Claude Code writes the code, and the process is set
+up so that tests, CI and reviews decide whether a change is done, not the agent that made it.
 
-- **Rhapsode** — this one. Reading, narration, and the manga stills.
-- **Opsis** — next. It turns a book into a movie: scenes directed from the text,
-  generated and polished, assembled into clips and cut together into a film. An alpha is
-  already running; the open beta is targeted for before the new year.
-- **Poiesis** — the portfolio site that gathers the family together.
+- **Plans first.** Larger features start as a design document with an evals plan and a cut
+  list, such as [docs/LIBRARIAN.md](docs/LIBRARIAN.md).
+- **Agents in worktrees.** Several Claude Code agents work in parallel, each on its own
+  branch in its own git worktree. An orchestrating session merges their work
+  ([AGENTS.md](AGENTS.md), section 10).
+- **Tests and CI decide.** The unit and integration suite in `tests/` runs 873 tests
+  (11 skipped on this machine), and `tests/ui/` drives the real app in a browser. GitHub
+  Actions runs the suite on Windows and Linux, builds and self-tests the macOS bundles, and
+  builds the Windows installer, installs it on a clean runner and checks `/api/health`.
+  `scripts/ci-local.ps1` replays the same jobs locally. `scripts/fresh-user.ps1` installs the
+  real Setup.exe into a fresh profile before a release.
+- **Independent reviews.** Read-only review agents check each area of the code. The
+  orchestrator reproduces or confirms each finding before it is fixed, and a bug fix starts
+  with a failing test ([docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md)). The Librarian's cloud
+  opt-in and its later phases each had a security review before merging.
+- **Gated GitHub writes.** Agents do not push, open pull requests or merge directly. Every
+  GitHub write goes through Sentinel, a separate tool that holds the token, checks the write
+  against a policy and records it in an audit log.
+- **Every change is recorded.** Each change lands with its entry in
+  [CHANGELOG.md](CHANGELOG.md). Promotion from `main` to `testing` to `stable` is my decision
+  ([docs/BRANCHING.md](docs/BRANCHING.md)).
 
-## How this was built
+### The stack
 
-Rhapsode is AI-written software with a human director. Most of the code came from
-**DeepSeek V4.1 Flash 1017** working in long supervised sessions, and the
-architecture, the standards and the decision about what ships stayed with one
-person — who keeps that director's role across every program here.
+- **Voice:** Kokoro-82M on ONNX Runtime. misaki for Japanese and Chinese, eSpeak NG for the
+  other languages. No PyTorch in the reading path.
+- **Server and UI:** FastAPI and uvicorn on loopback. The UI is plain HTML, CSS and
+  JavaScript served from the same origin, with no bundler, no Node runtime and no Electron.
+  Server-sent events carry progress for indexing and painting.
+- **Documents:** PDFium (`pypdfium2`), `trafilatura`, `python-docx`, EPUB read as a zip.
+- **Search:** SQLite FTS5 and an optional MiniLM embedding model on the same ONNX Runtime.
+- **Librarian:** LangGraph for the agent loop and the approval pauses, the Anthropic Messages
+  API with a manual tool loop for Claude, an OpenAI-compatible client for local models, and
+  the Python MCP SDK for the server.
+- **Stills:** FLUX.2 [klein] 4B through diffusers or mflux, in a separate process with a VRAM
+  budget, plus YuNet and RTMDet ONNX detectors for the polish pass.
+- **Packaging:** PyInstaller, Inno Setup 7 and ad-hoc codesigning.
 
-The repo is built so the claims are checkable rather than taken on faith: the suite
-in `tests/` (its browser-driven half in `tests/ui/`), the workflows in
-`.github/workflows/`, the local runner `scripts/ci-local.ps1` that can replay those
-workflows on your own machines when CI minutes are gone, the end-to-end checklist in
-[INSTALL.md](INSTALL.md) §6, and an [architecture
-document](docs/ARCHITECTURE.md) that spells out the API surface, the security model
-and the decisions behind them.
+The modules and the seams between them are mapped in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Each part (the engine, the library, OCR, the
+aligner, the painter, the API) is a separate module you can reuse.
 
-None of that makes it authority. This is AI-written code with a human editor — read
-it before you depend on it, and look hardest at the parts that handle other people's
-files and the network: document extraction, OCR input, and the remote-access token.
+## Bugs and contributions
 
-## Bugs are the priority, and pull requests move slowly
+Bug reports help most. Include the platform, the file type, what you expected and what
+happened. A small file that reproduces the problem is better than a description.
 
-The app is fully functional. It is not looking for new surface area; it is looking
-for the same experience on every system, and for the bug you found that I did not.
-
-- **Bug reports are the most useful thing you can send**, and a reproduction beats a
-  description: which platform, which file type, what you expected, what happened.
-- **Pull requests will be slow.** I review them myself, I do not merge anything I
-  cannot verify on the machine in front of me, and I would rather leave a good patch
-  sitting for a week than merge one I cannot stand behind. Please be patient, and do
-  not read silence as no.
-- **Expectations are in [CONTRIBUTING.md](CONTRIBUTING.md)** — branch names, the
-  changelog entry that rides with a change, and the suites to run before you push.
+Pull requests are reviewed slowly, because I only merge what I can verify on my own machine.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers branch names, the changelog entry that goes with a
+change, and the suites to run before you push.
 
 ## Documentation
 
 | Doc | Contents |
 |---|---|
-| [docs/USAGE.md](docs/USAGE.md) | Keyboard map, Quick Read, translation, OCR knobs, remote access, where your data lives, troubleshooting |
-| [docs/SEARCH.md](docs/SEARCH.md) | Cross-library search: index, ranking, recency, the optional model, API |
-| [docs/STILLS.md](docs/STILLS.md) | Manga stills, chapter stills, the Murmur engine sidecar |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | VRAM and RAM guards, where the logs are, failure modes already fixed |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, pipelines, API surface, security model, UML |
+| [docs/USAGE.md](docs/USAGE.md) | Keyboard map, Quick Read, translation, OCR, remote access, where your data lives |
+| [docs/LIBRARIAN.md](docs/LIBRARIAN.md) | The Librarian: agents, tools, approvals, model providers, evals, MCP, n8n |
+| [docs/librarian-evals.md](docs/librarian-evals.md) | Librarian eval results on the local model |
+| [docs/librarian-evals-claude.md](docs/librarian-evals-claude.md) | Librarian eval results on Claude |
+| [docs/n8n/README.md](docs/n8n/README.md) | The automation endpoint and the example n8n workflow |
+| [docs/SEARCH.md](docs/SEARCH.md) | Library search: index, ranking, recency, the optional model, API |
+| [docs/STILLS.md](docs/STILLS.md) | Manga stills, chapter stills, the engine sidecar |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Memory guards, where the logs are, known failure modes |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, pipelines, API surface, security model |
 | [docs/PLATFORMS.md](docs/PLATFORMS.md) | Windows and Linux port, GPU backends, packaging |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, commits, pull requests and releases |
+| [docs/demo/README.md](docs/demo/README.md) | How the demo clips were recorded |
 | [INSTALL.md](INSTALL.md) | Install, build and verify, platform by platform |
-| [AGENTS.md](AGENTS.md) | The rules an automated agent works to in this repository |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, commits, pull requests and releases |
+| [AGENTS.md](AGENTS.md) | The rules an agent follows in this repository |
+| [SECURITY.md](SECURITY.md) | Reporting a vulnerability, what the app sends |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | Dependency, model and license inventory |
 
 ## License
 
-Rhapsode's own code is MIT — see [LICENSE](LICENSE). Kokoro-82M weights are
-Apache-2.0, so commercial use is fine. A GPL-3.0 component (eSpeak NG, reached
-through `phonemizer`) is inside every built bundle because the narration engine
-phonemises with it, so redistributing a **built bundle** carries GPL obligations even
-though the source stays MIT; the inventory is in [THIRD_PARTY.md](THIRD_PARTY.md).
-
-The licence texts for the copyleft components, the exact versions this build uses,
-and the written offer for their source are in [`licenses/`](licenses/), and every
-release ships that folder inside the installer and inside the `.app`.
+Rhapsode's own code is MIT: see [LICENSE](LICENSE). The Kokoro-82M weights are Apache-2.0.
+eSpeak NG, which the voice uses through `phonemizer`, is GPL-3.0 and is included in every
+built bundle, so redistributing a built bundle carries GPL obligations even though the source
+is MIT. The inventory is in [THIRD_PARTY.md](THIRD_PARTY.md). The license texts for the
+copyleft components, the exact versions used and the written offer for their source are in
+[licenses/](licenses/), and every release ships that folder inside the installer and the
+`.app`.
 
 ## Changelog
 
@@ -401,8 +443,3 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 *...and 225 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
-
----
-
-I hope this makes a book more accessible, and more fun to get through, than it was
-before you opened it.
