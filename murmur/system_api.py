@@ -152,7 +152,21 @@ def write_settings(patch: dict, request: Request) -> dict:
     if not access.is_local(request) and LOCAL_ONLY_SETTINGS & set(patch):
         raise HTTPException(status_code=403,
                             detail="That setting can only be changed on this computer.")
-    return store.set_settings(patch)
+    before = store.get_settings()
+    after = store.set_settings(patch)
+    # A proposal waiting for approval was made under the old setup (on, this model, this
+    # consent). If any of that changes, it is dropped rather than approved later.
+    if any(before.get(key) != after.get(key) for key in _LIBRARIAN_SETUP):
+        try:
+            from .librarian import agent
+        except ImportError:       # the Librarian's optional requirements are not installed
+            pass
+        else:
+            agent.decline_all()
+    return after
+
+
+_LIBRARIAN_SETUP = ("librarianEnabled", "librarianProvider", "librarianCloudConsent")
 
 
 @router.post("/api/cache/prune")

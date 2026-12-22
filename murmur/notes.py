@@ -10,6 +10,7 @@ read-only `store.reader()`.
 """
 from __future__ import annotations
 
+import hashlib
 import csv
 import io
 import re
@@ -231,8 +232,10 @@ def anki_csv(cards: list[dict]) -> str:
 
 
 #: Names Windows will not create as a file, whatever the extension.
-_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)),
-             *(f"LPT{i}" for i in range(10))}
+# Windows device names, including the superscript digits Windows also treats as devices.
+_RESERVED = {"CON", "PRN", "AUX", "NUL",
+             *(f"{port}{digit}" for port in ("COM", "LPT")
+               for digit in (*"0123456789", "\u00b9", "\u00b2", "\u00b3"))}
 
 
 def _export_filename(deck: str) -> str:
@@ -241,11 +244,17 @@ def _export_filename(deck: str) -> str:
 
     # export_name keeps whitespace, and a newline or tab is not a legal file name
     # character on Windows: fold every run of it into one space first.
-    name = export_name({"title": " ".join(deck.split()), "ext": "csv"})
+    folded = " ".join(deck.split())
+    name = export_name({"title": folded, "ext": "csv"})
     stem = name[: -len(".csv")]
     if stem.upper() in _RESERVED:
-        name = f"{stem}_.csv"
-    return name
+        stem += "_"
+    if stem != folded:
+        # The name had to change ("Deck!" and "Deck?" both become "Deck"), so two decks
+        # could share one file and overwrite each other: a short id of the real name
+        # keeps them apart. A name that was already safe is kept as it is.
+        stem = f"{stem} ({hashlib.sha1(deck.encode('utf-8')).hexdigest()[:6]})"
+    return f"{stem}.csv"
 
 
 def export_cards(deck: str) -> Path:

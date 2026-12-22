@@ -43,6 +43,10 @@ MAX_ROUNDS = 4
 # bounds the sum, so the panel always ends with an answer or a message.
 ASK_DEADLINE = 150.0
 _now = time.monotonic  # one name to replace in tests
+NUDGE = "Answer now from the passages above, with citations."
+#: Translations run at once on the local model; more than this in one turn is refused,
+#: so one reply cannot queue minutes of model calls.
+MAX_TRANSLATIONS_PER_TURN = 2
 
 SYSTEM = """You are the Librarian in Rhapsode, a reading app. You answer questions about the \
 books in the reader's library, using only the passages your tools return.
@@ -122,10 +126,16 @@ def build(provider: ModelProvider, checkpointer=None):
             raise TransportError(f"The Librarian took longer than {ASK_DEADLINE:.0f} s; "
                                  "try a narrower question.", status=504)
         offered = None
+        messages = state["messages"]
         if int(state.get("rounds") or 0) < MAX_ROUNDS:
             offered = (tools.SPECS + [handoff.SPEC]
                        + (tools.WRITE_SPECS if state.get("writes") else []))
-        reply = provider.chat(state["messages"], tools=offered, max_tokens=700)
+        else:
+            # Added to this request only, never stored: stored, it could land between a
+            # tool call and its result (a write answered after the reader approves), an
+            # order the Messages API rejects.
+            messages = messages + [{"role": "user", "content": NUDGE}]
+        reply = provider.chat(messages, tools=offered, max_tokens=700)
         usage = dict(state.get("usage") or {})
         for key, value in reply.usage.items():
             usage[key] = usage.get(key, 0) + int(value or 0)
@@ -153,6 +163,7 @@ def build(provider: ModelProvider, checkpointer=None):
         pending = list(state.get("pending") or [])
         reviews = list(state.get("reviews") or [])
         usage = dict(state.get("usage") or {})
+        translations = 0
         for raw in last.get("tool_calls") or []:
             function = raw["function"]
             try:
@@ -166,8 +177,17 @@ def build(provider: ModelProvider, checkpointer=None):
             if arguments is None:
                 error = "the arguments were not valid JSON"
             elif call.name == handoff.NAME:
+                translations += 1
                 try:
-                    if getattr(provider, "cloud", False):
+                    if translations > MAX_TRANSLATIONS_PER_TURN:
+                        raise tools.ToolError(f"Translate at most {MAX_TRANSLATIONS_PER_TURN} "
+                                              "passages at a time; ask for the rest next.")
+                    if _now() > state.get("deadline", float("inf")):
+                        raise TransportError(f"The Librarian took longer than "
+                                             f"{ASK_DEADLINE:.0f} s; try a narrower question.",
+                                             status=504)
+                    # Fail closed: a provider that does not say it is free is treated as paid.
+                    if getattr(provider, "cloud", True):
                         if not state.get("writes"):
                             raise tools.ToolError("Translating costs money on this model; "
                                                   "it can be approved only on this computer.")
@@ -182,6 +202,10 @@ def build(provider: ModelProvider, checkpointer=None):
                         usage[key] = usage.get(key, 0) + value
                 except tools.ToolError as exc:
                     error = str(exc)
+                except TransportError as exc:
+                    if exc.status == 504:
+                        raise
+                    error = f"The translation could not be finished ({exc})"
                 except Exception as exc:  # noqa: BLE001 - e.g. the model timed out mid-handoff
                     error = f"The translation could not be finished ({exc})"
             elif call.name in tools.WRITES and state.get("writes"):
@@ -210,9 +234,6 @@ def build(provider: ModelProvider, checkpointer=None):
                              "content": json.dumps({"error": error} if error else result,
                                                    ensure_ascii=False)})
         rounds = int(state.get("rounds") or 0) + 1
-        if rounds >= MAX_ROUNDS:
-            messages.append({"role": "user", "content":
-                             "Answer now from the passages above, with citations."})
         return {"messages": messages, "retrieved": retrieved, "steps": steps, "rounds": rounds,
                 "pending": pending, "reviews": reviews, "usage": usage}
 
@@ -252,8 +273,8 @@ def build(provider: ModelProvider, checkpointer=None):
                                               state.get("retrieved") or {})["arguments"]
                 result = tools.apply(item["tool"], arguments)
                 summary = f"You approved: {title}"
-            except (tools.ToolError, ValueError, KeyError) as exc:
-                error = str(exc)
+            except Exception as exc:  # noqa: BLE001 - a locked file or database: tell, don't crash
+                error = str(exc) or exc.__class__.__name__
                 summary = f"{title}: could not be saved ({error})"
         else:
             result = {"declined": True,
@@ -401,16 +422,25 @@ def ask(question: str, provider: ModelProvider, *, writes: bool = False) -> dict
 def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
     """Continue a paused run with the reader's decision on its proposal:
     {"decision": "approve" | "decline", "arguments": {...edited...}?}."""
+    # Claimed at once, under the lock: a second click, a second tab or a resent request
+    # finds nothing waiting, so one proposal is carried out at most once.
     with _lock:
-        entry = _pending.get(str(thread or ""))
+        entry = _pending.pop(str(thread or ""), None)
     if entry is None:
         raise KeyError("That question is no longer waiting; ask it again.")
+
+    def put_back(error: Exception) -> Exception:
+        with _lock:
+            _pending[entry["thread"]] = entry
+        return error
+
     if entry["provider"] != provider.name:
         # A Claude run replays Claude's own blocks; another model cannot continue it.
-        raise ValueError("The Librarian's model changed since this question; ask it again.")
+        raise put_back(ValueError("The Librarian's model changed since this question; "
+                                  "ask it again."))
     choice = decision.get("decision") if isinstance(decision, dict) else None
     if choice not in ("approve", "decline"):
-        raise ValueError("Choose approve or decline.")
+        raise put_back(ValueError("Choose approve or decline."))
     edited = decision.get("arguments")
     graph = build(provider, checkpointer())
     config = {"configurable": {"thread_id": entry["thread"]}, "recursion_limit": 3 * MAX_ROUNDS + 6}
@@ -421,15 +451,25 @@ def resume(thread: str, decision: dict, provider: ModelProvider) -> dict:
         try:
             edited = tools.propose(entry["approval"]["tool"], edited, read)["arguments"]
         except tools.ToolError as exc:
-            raise ValueError(str(exc)) from None
-    with _lock:
-        _pending.pop(entry["thread"], None)
+            raise put_back(ValueError(str(exc))) from None
     started = time.perf_counter()
     payload = {"decision": choice}
     if edited is not None:
         payload["arguments"] = edited
     try:
         out = graph.invoke(Command(resume=payload), config)
+    except TransportError as exc:
+        # The write may have happened before the model failed: say so, or the reader
+        # asks again and saves it twice.
+        done = [step["summary"].removeprefix("You approved: ") for step in
+                graph.get_state(config).values.get("steps") or []
+                if step.get("approval") == "approve" and not step.get("error")
+                and step.get("tool") in tools.WRITES]
+        _forget(entry["thread"])
+        if done:
+            raise TransportError(f"Saved: {'; '.join(done)}. Then the Librarian could not "
+                                 f"finish: {exc}", status=exc.status) from exc
+        raise
     except BaseException:
         _forget(entry["thread"])
         raise

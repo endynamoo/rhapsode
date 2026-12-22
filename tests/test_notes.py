@@ -238,14 +238,17 @@ class ExportTests(Base):
 
     def test_hostile_deck_names_stay_in_the_folder(self) -> None:
         folder = config.EXPORT_DIR.resolve()
-        for deck, expected in (("../../evil", "evil.csv"), ("..\\..\\x:y", "xy.csv"),
-                               ("a\nb\tc", "a b c.csv"), ("CON", "CON_.csv"),
-                               ("///", "murmur.csv"), ("lpt1", "lpt1_.csv")):
+        # A name that had to change gets a short id of the real name: " (1a2b3c).csv".
+        for deck, expected in (("../../evil", r"evil \([0-9a-f]{6}\)\.csv"),
+                               ("..\\..\\x:y", r"xy \([0-9a-f]{6}\)\.csv"),
+                               ("a\nb\tc", r"a b c\.csv"), ("CON", r"CON_ \([0-9a-f]{6}\)\.csv"),
+                               ("///", r"murmur \([0-9a-f]{6}\)\.csv"),
+                               ("lpt1", r"lpt1_ \([0-9a-f]{6}\)\.csv")):
             with self.subTest(deck=deck):
                 notes.add_cards(deck, [{"front": "f", "back": "b"}])
                 path = notes.export_cards(deck)
                 self.assertEqual(folder, path.parent)
-                self.assertEqual(expected, path.name)
+                self.assertRegex(path.name, f"^{expected}$")
                 self.assertTrue(path.is_file())
 
     def test_an_empty_deck_is_refused(self) -> None:
@@ -366,3 +369,20 @@ class ApiTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExportNameFindingsTests(unittest.TestCase):
+    def test_different_decks_never_share_a_file_and_reserved_names_are_avoided(self) -> None:
+        from tests.test_search import make_doc, UNITS, temp_home
+        from murmur import notes
+
+        with temp_home():
+            doc = make_doc("Book", UNITS)
+            names = {}
+            for deck in ("Deck", "Deck!", "Deck?", " .. ", "COM\u00b9", "LPT\u00b3"):
+                notes.add_cards(deck, [{"front": "f", "back": deck, "doc_id": doc["id"], "unit": 0}])
+                names[deck] = notes.export_cards(deck).name
+        self.assertEqual(len(names), len(set(names.values())), names)
+        self.assertEqual("Deck.csv", names["Deck"], "a plain name stays plain")
+        for deck in ("COM\u00b9", "LPT\u00b3"):
+            self.assertNotEqual(f"{deck}.csv", names[deck])

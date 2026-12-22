@@ -31,6 +31,7 @@ DEFAULT_MODEL = "claude-opus-5-5"
 #: Server-side fallback on a refusal, routed by category (no model list to maintain).
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 REQUEST_TIMEOUT = 60.0  # seconds for one model call
+MIN_OUTPUT_TOKENS = 4096  # every call leaves room for adaptive thinking before the answer
 
 #: US$ per million tokens: input, output, cache read, cache write (5-minute).
 #: Estimates only; the Console shows what was actually billed.
@@ -96,6 +97,12 @@ def to_claude(messages: list[dict]) -> tuple[str, list[dict]]:
             except ValueError:
                 pass
             pending_results.append(block)
+            continue
+        if role == "user" and pending_results:
+            # Text right after tool results joins their turn, after them: tool_result
+            # blocks must open the turn that follows the tool calls.
+            pending_results.append({"type": "text", "text": str(message.get("content") or "")})
+            flush()
             continue
         flush()
         if role == "assistant":
@@ -209,7 +216,7 @@ class ClaudeProvider:
         system, converted = to_claude(messages)
         request: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": max(max_tokens, 4096),  # room for adaptive thinking before the answer
+            "max_tokens": max(max_tokens, MIN_OUTPUT_TOKENS),  # room for thinking first
             "messages": converted,
             "output_config": {"effort": self.effort},
             # Stable prefix (tools, then system) cached across the agent's turns.

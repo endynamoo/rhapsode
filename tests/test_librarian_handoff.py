@@ -25,12 +25,17 @@ class HandoffTest(unittest.TestCase):
         self.cite = f"{self.doc['id']}:0"
 
     def script(self, *middle, final="Here is the translation."):
-        return ScriptedProvider([
+        return self.free(ScriptedProvider([
             call("search_library", query="lighthouse keeper stairs"),
             call("translate_passage", cite=self.cite, target_lang="es"),
             *middle,
             ChatResult(text=final),
-        ])
+        ]))
+
+    @staticmethod
+    def free(provider):
+        provider.cloud = False   # like LocalProvider: translations run without approval
+        return provider
 
 
 class LocalHandoffTests(HandoffTest):
@@ -62,11 +67,11 @@ class LocalHandoffTests(HandoffTest):
         from murmur import search
 
         search.index_book(doc["id"])
-        provider = ScriptedProvider([
+        provider = self.free(ScriptedProvider([
             call("search_library", query="paid pounds"),
             call("translate_passage", cite=f"{doc['id']}:0", target_lang="es"),
             draft("Pagó 1.520 libras."), REVIEW_OK, ChatResult(text="Done."),
-        ])
+        ]))
         review = agent.ask("Translate the ledger line", provider)["reviews"][0]
         self.assertTrue(review["needsHuman"])
         self.assertIn("number", {i["type"] for i in review["issues"]})
@@ -90,17 +95,17 @@ class LocalHandoffTests(HandoffTest):
         self.assertTrue(review["needsHuman"])
 
     def test_refusals_unread_passage_and_unknown_language(self) -> None:
-        provider = ScriptedProvider([
+        provider = self.free(ScriptedProvider([
             call("translate_passage", cite=self.cite, target_lang="es"),
             ChatResult(text="I need to read it first."),
-        ])
+        ]))
         agent.ask("Translate", provider)
         self.assertIn("not a passage read", last_tool_result(provider.calls[-1]["messages"])["error"])
-        provider = ScriptedProvider([
+        provider = self.free(ScriptedProvider([
             call("search_library", query="lighthouse keeper stairs"),
             call("translate_passage", cite=self.cite, target_lang="klingon"),
             ChatResult(text="I cannot."),
-        ])
+        ]))
         agent.ask("Translate", provider)
         self.assertIn("not a language", last_tool_result(provider.calls[-1]["messages"])["error"])
 
@@ -135,6 +140,50 @@ class CloudHandoffTests(HandoffTest):
         result = agent.ask("Translate it", provider)            # writes off
         self.assertEqual("answered", result["status"])
         self.assertIn("costs money", last_tool_result(provider.calls[-1]["messages"])["error"])
+
+
+class ReviewFindingsTests(HandoffTest):
+    def test_at_most_two_translations_a_turn(self) -> None:
+        from murmur.llm.provider import ToolCall
+
+        many = ChatResult(text="", stop_reason="tool_use", tool_calls=[
+            ToolCall(id=f"t{i}", name="translate_passage",
+                     arguments={"cite": self.cite, "target_lang": "es"}) for i in range(4)])
+        provider = self.free(ScriptedProvider([
+            call("search_library", query="lighthouse keeper stairs"), many,
+            draft("Uno."), REVIEW_OK, draft("Dos."), REVIEW_OK, ChatResult(text="Two done.")]))
+        result = agent.ask("Translate four times", provider)
+        self.assertEqual(2, len(result["reviews"]))
+        errors = [m for m in provider.calls[-1]["messages"] if m["role"] == "tool"
+                  and "at most" in m["content"]]
+        self.assertEqual(2, len(errors))
+
+    def test_no_translation_starts_after_the_deadline(self) -> None:
+        from unittest import mock
+        from murmur.llm.openai_compat import TransportError
+
+        provider = self.script(draft("x"), REVIEW_OK)
+        clock = iter([0.0, 0.0, 0.0] + [agent.ASK_DEADLINE + 5] * 10)
+        with mock.patch.object(agent, "_now", lambda: next(clock)):
+            with self.assertRaises(TransportError):
+                agent.ask("Translate it", provider)
+        self.assertEqual(2, len(provider.calls), "the Translator was never called")
+
+    def test_a_provider_that_does_not_say_is_treated_as_paid(self) -> None:
+        provider = ScriptedProvider([call("search_library", query="lighthouse keeper stairs"),
+                                     call("translate_passage", cite=self.cite, target_lang="es")])
+        self.assertFalse(hasattr(provider, "cloud"))
+        provider.model = "claude-opus-5-5"
+        paused = agent.ask("Translate it", provider, writes=True)   # no `cloud` attribute
+        self.assertEqual("needs_approval", paused["status"])
+
+    def test_the_estimate_shows_a_worst_case_with_thinking(self) -> None:
+        provider = self.script(final="ok")
+        provider.cloud = True
+        provider.model = "claude-opus-5-5"
+        preview = agent.ask("Translate it", provider, writes=True)["approval"]["preview"]
+        self.assertGreater(preview["estimateMaxUsd"], preview["estimateUsd"])
+        self.assertGreater(preview["estimateMaxUsd"], 0.15)
 
 
 class EstimateTests(unittest.TestCase):

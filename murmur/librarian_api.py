@@ -144,6 +144,7 @@ def librarian_ask(payload: AskIn, request: Request) -> dict:
 def librarian_pending() -> dict:
     """Questions paused on a proposal (a note, flashcards, an export) the reader has not
     answered yet, so the panel can show them again after it was closed."""
+    _require_enabled()
     from .librarian import agent
 
     return {"pending": agent.pending()}
@@ -226,6 +227,12 @@ def delete_key(provider: str) -> dict:
     if settings.get("librarianProvider") == provider:
         patch["librarianProvider"] = "local"  # never left pointing at a provider with no key
     store.set_settings(patch)
+    try:
+        from .librarian import agent
+    except ImportError:   # the Librarian's optional requirements are not installed
+        pass
+    else:
+        agent.decline_all()   # nothing proposed under that key is approved after it is gone
     return {"provider": provider, "hasKey": False}
 
 

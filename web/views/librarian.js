@@ -270,7 +270,9 @@ export function createLibrarianView(deps) {
       const p = approval.preview;
       const quote = node('blockquote', null, p.passage);
       quote.prepend(node('strong', null, `${p.book}: `));
-      const cost = p.estimateUsd != null ? `, about $${p.estimateUsd < 0.01 ? '0.01 or less' : p.estimateUsd.toFixed(2)}` : '';
+      const usd = (n) => (n < 0.01 ? 'under $0.01' : `$${n.toFixed(2)}`);
+      const cost = p.estimateUsd != null
+        ? `, usually ${usd(p.estimateUsd)} and at most ${usd(p.estimateMaxUsd)} (Claude's thinking is billed too)` : '';
       box.append(quote, node('p', null,
         `Into ${p.language}${p.glossary ? ` with your glossary \u201c${p.glossary}\u201d` : ''}. `
         + `The Translator drafts and the Reviewer checks: ${p.calls} more calls to the cloud model${cost}, billed to your key.`));

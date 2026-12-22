@@ -69,14 +69,23 @@ def glossary(target_lang: str) -> tuple[str | None, list[dict]]:
                             "critical": t["critical"]} for t in notes.terms(found["id"])]
 
 
-def estimate_usd(text: str, model: str) -> float | None:
-    """A rough cost for drafting and reviewing `text` on a Claude model."""
+def estimate_usd(text: str, model: str, *, worst: bool = False) -> float | None:
+    """A rough cost for drafting and reviewing `text` on a Claude model.
+
+    The typical figure counts the visible text only. Claude also thinks before it
+    answers, billed as output, up to each call's output limit: `worst=True` counts both
+    calls using their whole limit (what ClaudeProvider can be charged at most).
+    """
     from ..llm import claude
 
     tokens_in = len(text) // 4 + 600          # the passage plus each call's instructions
     tokens_out = int(len(text) // 4 * _OUTPUT_RATIO) + 300
     # Translator: passage in, draft out. Reviewer: passage and draft in, issues out.
     usage = {"input_tokens": 2 * tokens_in + tokens_out, "output_tokens": tokens_out + 400}
+    if worst:
+        floor = claude.MIN_OUTPUT_TOKENS
+        usage["output_tokens"] = (max(floor, min(8000, 512 + len(text)))   # the Translator
+                                  + max(floor, 1500))                       # the Reviewer
     return claude.estimate_usd(usage, model)
 
 
@@ -92,9 +101,12 @@ def propose(arguments: dict, read: dict[str, dict], provider) -> dict:
                "book": passage.get("title", ""), "passage": passage.get("text", ""),
                "language": language.NAMES.get(target, target), "glossary": name,
                "calls": 2}
-    cost = estimate_usd(passage.get("text", ""), getattr(provider, "model", ""))
+    model = getattr(provider, "model", "")
+    cost = estimate_usd(passage.get("text", ""), model)
     if cost is not None:
         preview["estimateUsd"] = round(cost, 4)
+        preview["estimateMaxUsd"] = round(estimate_usd(passage.get("text", ""), model,
+                                                       worst=True), 4)
     return {"tool": NAME, "arguments": clean, "preview": preview}
 
 

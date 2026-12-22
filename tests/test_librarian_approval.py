@@ -203,6 +203,101 @@ class RefusalTests(GateTest):
         json.dumps(values)
 
 
+class ReviewFindingsTests(GateTest):
+    """Found by the independent review of phase 2; each pinned here."""
+
+    def test_two_approvals_of_one_question_write_once(self) -> None:
+        import threading
+
+        provider = self.note_script()
+        paused = agent.ask("Save a note", provider, writes=True)
+        real_build, entered, release = agent.build, threading.Event(), threading.Event()
+
+        def slow_first_build(*args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                release.wait(5)
+            return real_build(*args, **kwargs)
+
+        outcome = {}
+        with mock.patch.object(agent, "build", slow_first_build):
+            first = threading.Thread(target=lambda: outcome.update(
+                a=agent.resume(paused["thread"], {"decision": "approve"}, provider)))
+            first.start()
+            entered.wait(5)
+            with self.assertRaises(KeyError):        # the second click finds nothing waiting
+                agent.resume(paused["thread"], {"decision": "approve"}, provider)
+            release.set()
+            first.join(10)
+        self.assertEqual("answered", outcome["a"]["status"])
+        self.assertEqual(1, len(self.notes.writes))
+
+    def test_a_write_in_the_last_round_keeps_tool_results_next_to_their_call(self) -> None:
+        from murmur.llm import claude
+
+        provider = ScriptedProvider([
+            call("search_library", query="lighthouse"),
+            call("search_library", query="keeper"),
+            call("search_library", query="stairs"),
+            call("save_note", cite=self.cite, text="Late note."),
+            ChatResult(text="Saved."),
+        ])
+        paused = agent.ask("Save a note", provider, writes=True)
+        self.assertEqual("needs_approval", paused["status"])
+        agent.resume(paused["thread"], {"decision": "approve"}, provider)
+        sent = provider.calls[-1]["messages"]
+        calls_at = max(i for i, m in enumerate(sent) if m.get("tool_calls"))
+        self.assertEqual("tool", sent[calls_at + 1]["role"], [m["role"] for m in sent[-4:]])
+        _, converted = claude.to_claude(sent)
+        roles = [m["role"] for m in converted]
+        self.assertTrue(all(a != b for a, b in zip(roles, roles[1:])), roles)
+        last = converted[-1]["content"]
+        self.assertEqual("tool_result", last[0]["type"], "tool results open the turn")
+        self.assertEqual(agent.NUDGE, last[-1]["text"], "the nudge follows them")
+        self.assertIsNone(provider.calls[-1]["tools"], "past the cap the tools are withdrawn")
+
+    def test_a_write_that_fails_on_disk_is_reported_not_a_crash(self) -> None:
+        def locked(*_a, **_k):
+            raise PermissionError("the file is open in another program")
+
+        self.notes.add_note = locked
+        provider = self.note_script(final="It could not be saved.")
+        paused = agent.ask("Save a note", provider, writes=True)
+        result = agent.resume(paused["thread"], {"decision": "approve"}, provider)
+        self.assertEqual("answered", result["status"])
+        self.assertIn("could not be saved", result["steps"][-1]["summary"])
+        self.assertIn("open in another program",
+                      last_tool_result(provider.calls[-1]["messages"])["error"])
+
+    def test_a_saved_write_is_still_reported_when_the_model_then_fails(self) -> None:
+        from murmur.llm.openai_compat import TransportError
+
+        def gone(messages, tools):
+            raise TransportError("Claude could not be reached.", status=503)
+
+        provider = ScriptedProvider([
+            call("search_library", query="lighthouse keeper stairs"),
+            call("save_note", cite=self.cite, text="Kept."), gone])
+        paused = agent.ask("Save a note", provider, writes=True)
+        with self.assertRaises(TransportError) as caught:
+            agent.resume(paused["thread"], {"decision": "approve"}, provider)
+        self.assertEqual(1, len(self.notes.writes))
+        self.assertIn("Saved", str(caught.exception))
+        self.assertIn("could not be reached", str(caught.exception))
+
+    def test_turning_the_librarian_off_drops_waiting_questions(self) -> None:
+        from fastapi.testclient import TestClient
+        from murmur import server, store
+
+        store.set_settings({"librarianEnabled": True})
+        agent.ask("Save a note", self.note_script(), writes=True)
+        self.assertEqual(1, len(agent.pending()))
+        client = TestClient(server.app, client=("127.0.0.1", 5), base_url="http://127.0.0.1:8765")
+        client.put("/api/settings", json={"librarianEnabled": False})
+        self.assertEqual([], agent.pending())
+        self.assertEqual(404, client.get("/api/librarian/pending").status_code)
+
+
 class ApiTests(GateTest):
     """The panel's side: ask pauses, pending lists it, approve continues it."""
 
