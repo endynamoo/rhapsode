@@ -14,7 +14,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 from . import config, ocr, proc
 from .text import clean_markdown, normalize, split_units
@@ -586,41 +586,78 @@ def extract_file(path: Path, fallback_title: str | None = None) -> tuple[str, st
 MAX_URL_BYTES = 12 * 1024 * 1024
 
 
-def _is_public_host(host: str) -> bool:
-    """Only allow hosts that resolve to public internet addresses.
+def _public_address(host: str) -> str | None:
+    """The address to connect to for `host`, or None unless every answer is public.
 
-    This keeps the importer from being used to reach the Mac's own services or
-    other devices on the local network.
+    Only hosts that resolve to public internet addresses are allowed, which keeps the
+    importer from reaching this computer's own services or other devices on the local
+    network. The caller connects to the address returned here and never resolves the
+    name again (see `_pinned_request`).
     """
     if not host:
-        return False
+        return None
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
-        return False
+        return None
+    chosen = None
     for info in infos:
         try:
             address = ipaddress.ip_address(info[4][0].split("%", 1)[0])
         except ValueError:
-            return False
+            return None
         if not address.is_global:
-            return False
-    return bool(infos)
+            return None
+        chosen = chosen or str(address)
+    return chosen
 
 
-def _check_fetch_url(url: str) -> None:
+def _is_public_host(host: str) -> bool:
+    return _public_address(host) is not None
+
+
+def _check_fetch_url(url: str) -> str:
+    """Refuse anything but a public http(s) address; return the address it resolved to."""
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"}:
         raise ExtractError("Only http and https addresses can be imported.")
-    if not parsed.hostname or not _is_public_host(parsed.hostname):
+    address = _public_address(parsed.hostname or "")
+    if address is None:
         raise ExtractError("That address is not reachable from Rhapsode.")
+    return address
+
+
+def _pinned_request(url: str, address: str) -> tuple[str, dict, dict]:
+    """The request for `url`, sent to the already-checked `address`.
+
+    Checking a name and then letting the HTTP client resolve it again left a window: a
+    host can answer a public address to the check and a loopback one at connect time
+    (DNS rebinding) and so reach the app's own API. Here the connection goes to the
+    checked address itself; the name travels only in the Host header and, for https, as
+    the TLS server name, so the certificate is still verified against the name.
+    """
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    literal = f"[{address}]" if ":" in address else address
+    netloc = literal if parsed.port is None else f"{literal}:{parsed.port}"
+    target = urlunsplit((parsed.scheme, netloc, parsed.path or "/", parsed.query, ""))
+    shown = f"[{host}]" if ":" in host else host
+    headers = {"Host": shown if parsed.port is None else f"{shown}:{parsed.port}"}
+    try:
+        ipaddress.ip_address(host)
+        is_ip = True
+    except ValueError:
+        is_ip = False
+    extensions = {"sni_hostname": host} if parsed.scheme == "https" and not is_ip else {}
+    return target, headers, extensions
 
 
 def _fetch_page(client, url: str):
     """Fetch a page, validating every redirect and capping the download."""
     for _ in range(6):
-        _check_fetch_url(url)
-        with client.stream("GET", url) as response:
+        address = _check_fetch_url(url)
+        target, headers, extensions = _pinned_request(url, address)
+        with client.stream("GET", target, headers=headers, extensions=extensions) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if not location:

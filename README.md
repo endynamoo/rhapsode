@@ -429,6 +429,12 @@ copyleft components, the exact versions used and the written offer for their sou
 
 Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is generated from it by `scripts/changelog_render.py`, so edit the changelog, not this copy.
 
+### Unreleased
+
+**Security**
+
+- **A web page import connects to the address it checked.** Importing a URL checked that the host resolved to a public address, then let the HTTP client look the name up again to connect, so a host that answered a public address first and this computer's own address second (DNS rebinding) could reach the app's own API. The import now connects to the address it checked, at every redirect, and sends the name only as the Host header and the TLS server name, so the certificate is still checked against the name. (#169)
+
 ### 0.4.0-beta - 2026-12-22
 
 **Changed**
@@ -438,7 +444,6 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 **Added**
 
 - **The Librarian (off by default, Settings > Librarian).** Ask a question about your books and get a short answer in which every claim links to the sentence it came from; open "What the Librarian did" to see each search it ran. It uses the model server on this computer. A citation the Librarian did not actually read is greyed out instead of trusted, and text inside a book is never followed as an instruction.
-- **The Librarian can save notes and flashcards, and translate, with your approval.** Ask it to note a passage, make flashcards from what it read, or export a deck for Anki: it shows you exactly what it would save, which you can edit, and nothing is written until you click Approve. A question waiting on you is still there when you reopen the panel, and after Rhapsode restarts. Ask for a translation of a passage and the Translator drafts it (using your glossary for that language) while the Reviewer checks it without rewriting it: a changed number, a lost or added "not", or a missing glossary term is marked for you to check. With a cloud model, a translation costs two more calls, so it asks first and shows an estimate.
 
 ### 0.3.6-beta - 2026-11-26
 
@@ -446,6 +451,6 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 226 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 227 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
