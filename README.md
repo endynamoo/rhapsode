@@ -41,8 +41,8 @@ with the matched words marked. Enter opens the book at that sentence.
 
 **The Librarian.** It answers with a citation for every claim. A note it proposes waits for
 Approve. On a cloud model, a translation shows its estimated cost first, and the Reviewer
-checks the draft. Recorded headless with Claude on a scratch library that holds one
-public-domain book.
+checks the draft. Screenshots of one real run with Claude, each held long enough to read,
+on a scratch library that holds one public-domain book.
 
 <img src="docs/demo/librarian.gif" width="640" alt="The Librarian panel: a cited answer, a note waiting for approval, and a translation approved with its cost and checked by the Reviewer">
 
