@@ -10,6 +10,15 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+### Security
+
+- **A web page import connects to the address it checked.** Importing a URL checked that the
+  host resolved to a public address, then let the HTTP client look the name up again to
+  connect, so a host that answered a public address first and this computer's own address
+  second (DNS rebinding) could reach the app's own API. The import now connects to the
+  address it checked, at every redirect, and sends the name only as the Host header and the
+  TLS server name, so the certificate is still checked against the name. (#169)
+
 ## [0.4.0-beta] - 2026-12-22
 
 The Librarian: ask a question about your books and get a short answer in which every claim
