@@ -17,6 +17,8 @@ on:
       - "native/**"
       - "scripts/make_dmg.sh"
       - "requirements*.txt"
+      - "constraints/**"
+      - "scripts/release_lock.py"
       - ".github/workflows/macos.yml"
   workflow_dispatch:
 
@@ -62,6 +64,12 @@ jobs:
           MURMUR_BUNDLE_MODELS: "0"
           MURMUR_SKIP_FILM: "1"
         run: ./build_app.sh
+
+      # The build environment must be exactly this arch's lock, and every package whose
+      # metadata PyInstaller put in the bundle must be in the lock and in
+      # licenses/SOURCES.md at the same version.
+      - name: The bundle matches the lock and the licence notice
+        run: .venv/bin/python scripts/release_lock.py check-build --target macos-${{ matrix.arch }} --bundle dist/Rhapsode.app
 
       - name: Self-test the bundle
         run: |

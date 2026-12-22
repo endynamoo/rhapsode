@@ -66,10 +66,11 @@ class BuildPathTests(unittest.TestCase):
     def test_every_build_installs_the_agents_extra(self) -> None:
         self.assertIn("-r requirements-agents.txt", read("build_app.sh"))
         installer = read(".github/workflows/installer.yml")
-        self.assertIn("pip install -r requirements-agents.txt", installer)
+        installs = [line for line in installer.splitlines() if "pip install " in line]
+        self.assertTrue(any("-r requirements-agents.txt" in line for line in installs))
         # The build script refuses to run without the language extra; CI never installed
         # it, which is why the Windows installer job had failed since 0.3.6-beta.
-        self.assertIn("pip install -r requirements-lang.txt", installer)
+        self.assertTrue(any("-r requirements-lang.txt" in line for line in installs))
 
     def test_the_windows_build_refuses_without_the_extra_and_checks_the_frozen_app(self) -> None:
         script = read("scripts/build_installer.ps1")
