@@ -10,6 +10,18 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+## [0.4.0-beta] - 2026-12-22
+
+The Librarian: ask a question about your books and get a short answer in which every claim
+links to the sentence it came from. It runs on the model on this computer or, if you choose,
+on Claude with your own API key, and it saves notes and flashcards or translates only after
+you approve. Also in this release: the fixes from a full read-through of the code, safer
+downloads and remote access, and a search index that rebuilds once after the update.
+Windows is the tested platform: this installer was built and checked on Windows, and the
+Librarian was checked inside the packaged app. The macOS bundles are built and checked by CI
+but have not been tried on a Mac in this release; Linux runs from source. The MCP server
+for Claude Desktop and Claude Code needs a source install.
+
 ### Changed
 
 - **The README banner says what Rhapsode is now:** read-aloud, search and translation with a

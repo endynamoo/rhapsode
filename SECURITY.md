@@ -21,7 +21,7 @@ disclosing publicly.
 
 ## Supported versions
 
-Only the newest beta is supported. Releases older than the current `v0.3.6-beta`
+Only the newest beta is supported. Releases older than the current `v0.4.0-beta`
 do not receive security fixes.
 
 ## Scope
