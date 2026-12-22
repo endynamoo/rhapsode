@@ -1,4 +1,4 @@
-<img src="branding/banner.png" alt="Rhapsode: read-aloud and manga stills on your own machine" width="100%">
+<img src="branding/banner.png" alt="Rhapsode: read-aloud, search and translation, with a Claude-powered librarian" width="100%">
 
 # Rhapsode
 
@@ -428,6 +428,10 @@ copyleft components, the exact versions used and the written offer for their sou
 Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is generated from it by `scripts/changelog_render.py`, so edit the changelog, not this copy.
 
 ### Unreleased
+
+**Changed**
+
+- **The README banner says what Rhapsode is now:** read-aloud, search and translation with a Claude-powered librarian, local or Claude. It said "local only", which stopped being true when the Librarian's own-key Claude option shipped.
 
 **Added**
 

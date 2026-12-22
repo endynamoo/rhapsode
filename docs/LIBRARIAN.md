@@ -219,7 +219,11 @@ Work runs the usual way: up to 5 sub-agents in worktrees, the orchestrator merge
 ## 13. Decisions (maintainer, 2026-12-21)
 
 1. **Flashcard export:** Anki CSV only.
-2. **Claude provider: developer-only.** It's built and tested, but **not shipped as a user opt-in** until key handling (keychain storage, no key in logs, crash dumps, traces or exports, the redaction tests) has passed a dedicated security review and its tests. The release build ships the local provider only. The Claude code path stays behind a developer flag (`MURMUR_DEV_CLAUDE=1`).
+2. **Claude provider: developer-only** (superseded by decision 5). Claude stayed behind the
+   developer flag (`MURMUR_DEV_CLAUDE=1`) until key handling passed: keychain storage, no key in
+   logs, crash dumps, traces or exports, the redaction tests, and a dedicated security review.
+   That happened in #208, which shipped the reader's own-key opt-in; the developer flag remains
+   for development only.
 3. **Corpus:** public-domain books, including the Faraday electrical research already in the maintainer's library (public domain), plus Project Gutenberg texts.
 4. **The Librarian panel ships off by default** behind a Settings switch.
 5. **Local or cloud is the reader's choice (2026-12-21, after the phase 1 evals).** On the same
