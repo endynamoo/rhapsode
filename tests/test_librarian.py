@@ -134,15 +134,55 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(["abcdefabcdef:99"], result["ungrounded"])
         self.assertFalse(result["grounded"])
 
-    def test_the_round_cap_withdraws_the_tools(self) -> None:
+    def test_past_the_cap_the_tools_stay_the_same_and_the_model_is_told_to_answer(self) -> None:
+        """Claude binds its thinking blocks to the request's tools: withdrawing them at the
+        cap made it refuse the replay (live run, 2026-12-22). The list never changes."""
         with temp_home():
             library()
             looping = [call("search_library", query=f"q{n}") for n in range(agent.MAX_ROUNDS)]
-            final = lambda m, t: ChatResult(text="Out of searches." if t is None else "still searching")
+            final = lambda m, t: ChatResult(
+                text="Out of searches." if m[-1]["content"] == agent.NUDGE else "still searching")
             provider = ScriptedProvider(looping + [final])
             result = agent.ask("Loop forever?", provider)
-        self.assertIsNone(provider.calls[-1]["tools"], "tools must be withdrawn at the cap")
+        offered = [[spec["name"] for spec in c["tools"]] for c in provider.calls]
+        self.assertTrue(all(names == offered[0] for names in offered), offered)
         self.assertEqual("Out of searches.", result["answer"])
+
+    def test_the_prompt_asks_for_plain_text(self) -> None:
+        """The panel shows text as written: Markdown showed as stray asterisks (demo run)."""
+        self.assertIn("without Markdown", agent.SYSTEM)
+
+    def test_every_request_repeats_the_previous_one_before_adding(self) -> None:
+        """Claude refuses a replayed thinking block when anything before it changed or is
+        missing: each request must be the previous one plus new messages, never edited."""
+        with temp_home():
+            doc, _ = library()
+            cite = f"{doc['id']}:0"
+            looping = [call("search_library", query="lighthouse keeper stairs")
+                       for n in range(agent.MAX_ROUNDS - 1)]
+            provider = ScriptedProvider(looping + [
+                call("save_note", cite=cite, text="A note."),
+                call("search_library", query="once more"),      # refused: past the cap
+                ChatResult(text="Done.")])
+            paused = agent.ask("Loop, then save", provider, writes=True)
+            result = agent.resume(paused["thread"], {"decision": "approve"}, provider)
+            agent.decline_all()
+        self.assertEqual("Done.", result["answer"])
+        sent = [c["messages"] for c in provider.calls]
+        for before, after in zip(sent, sent[1:]):
+            self.assertEqual(before, after[:len(before)], "a request edited the one before it")
+        self.assertEqual(1, sum(1 for m in sent[-1] if m.get("content") == agent.NUDGE))
+
+    def test_a_model_that_keeps_calling_tools_is_refused_then_stopped(self) -> None:
+        with temp_home():
+            library()
+            looping = [call("search_library", query=f"q{n}") for n in range(agent.MAX_ROUNDS + 2)]
+            provider = ScriptedProvider(looping)
+            result = agent.ask("Loop forever?", provider)
+        self.assertEqual(agent.STEP_LIMIT_ANSWER, result["answer"])
+        refused = last_tool_result(provider.calls[-1]["messages"])
+        self.assertIn("step limit", refused["error"])
+        self.assertEqual(agent.MAX_ROUNDS + 2, len(provider.calls), "one refused round, then stop")
 
 
 class StillIndexingTests(unittest.TestCase):

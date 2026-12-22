@@ -18,7 +18,7 @@ required, and every larger download is opt-in.
 
 ## In motion
 
-Five things that are easier to watch than to read about. Every clip is a recording of this
+Six things that are easier to watch than to read about. Every clip is a recording of this
 build playing text written for the demo - no mock-ups, nothing staged by hand. The files it
 plays, and the method that records them, are in [docs/demo](docs/demo/README.md).
 
@@ -59,6 +59,13 @@ stays on the English word being spoken while the bar carries the translation, an
 takes whichever voice you pick:
 
 <img src="docs/demo/three-languages.gif" width="880" alt="The same English sentence read in Japanese, then Spanish, then French, with the matching translation bar">
+
+**The Librarian answers from your books, and asks before it writes.** A question gets a short
+answer where every claim cites the sentence it came from. A note it proposes waits for
+Approve. A translation on a cloud model shows its cost first, then the Reviewer checks the
+draft. Recorded headless with Claude on a copy of the library holding one public-domain book.
+
+<img src="docs/demo/librarian.gif" width="640" alt="The Librarian panel: a cited answer, a note waiting for approval, and a translation approved with its cost and checked by the Reviewer">
 
 The sound is real, and it is in this repository as plain files - download and play them in
 whatever you already use:
@@ -391,7 +398,7 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 224 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 225 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->
 

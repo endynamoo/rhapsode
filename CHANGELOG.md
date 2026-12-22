@@ -106,6 +106,11 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Claude no longer fails on questions that need several searches.** A question that used
+  the Librarian's last search round ended in an error from Claude, because the next request
+  changed what came before Claude's earlier reasoning. Every request now repeats the previous
+  one exactly, the Librarian may search up to six rounds, and a failed run's trace keeps its
+  HTTP status for diagnosis.
 - **An open window hears quick-read requests again.** The connection a window keeps open for
   them failed every time after a restructuring; it now works and has its own test.
 - **The Librarian can answer about a book added a moment ago.** A new book waits to be indexed

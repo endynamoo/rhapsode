@@ -127,3 +127,13 @@ That still was painted by the local stills engine (FLUX.2 [klein] 4B, `balanced`
 the machine that recorded the clip, then played against the narration. Painting one frame
 takes on the order of a minute on a current card; the clip therefore starts after the scene
 is ready, because watching a progress bar is not what the feature is.
+
+## `librarian.gif`
+
+Recorded headless by `scripts/record_librarian_demo.py` against a running Rhapsode with a
+scratch library (one public-domain book, *The Time Machine*) and Claude Opus 5.5 as the
+Librarian's model. Three real questions, nothing mocked: a cited answer, a note proposed and
+approved, and a translation approved with its cost estimate and checked by the Reviewer. The
+script screenshots each step; the GIF is the panel's column of those frames, each held for the
+time listed in `frames.json`. Recording it found a real bug (Claude refused the last search
+round) that was fixed before this take.
