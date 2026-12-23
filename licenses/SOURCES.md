@@ -34,12 +34,9 @@ arrangement the LGPL is written for: you may replace them in your installation.
 | --- | --- | --- | --- |
 | `libsndfile` (`libsndfile_x64.dll`, inside the `soundfile` wheel) | 1.2.2 | <https://github.com/libsndfile/libsndfile/releases/tag/1.2.2> | [`LGPL-2.1.txt`](LGPL-2.1.txt) |
 | `libheif` (`libheif-*.dll`, inside the `pillow-heif` wheel) | 1.23.7 | <https://github.com/strukturag/libheif/releases/tag/v1.23.7> | [`LGPL-3.0.txt`](LGPL-3.0.txt) (supplement to GPL-3.0, also in this folder) |
-| FFmpeg inside the OpenCV wheel (`opencv_videoio_ffmpeg510_64.dll`; stripped from built distributions) | FFmpeg 5.1 | <https://ffmpeg.org/releases/ffmpeg-5.1.tar.xz> | [`LGPL-2.1.txt`](LGPL-2.1.txt) |
 
-The OpenCV wheel ships further binaries; its own complete notice is included as
-[`opencv-LICENSE-3RD-PARTY.txt`](opencv-LICENSE-3RD-PARTY.txt). Rhapsode itself
-calls OpenCV only for face detection and resizing — the bundled FFmpeg is unused
-and is scheduled for removal (issue #84).
+OpenCV, and the FFmpeg its wheel carried, are no longer shipped: face detection runs
+through onnxruntime like the other detectors (issue #84).
 
 ## The offer
 
@@ -152,7 +149,6 @@ are in the build environment, not in the app. `-` means the platform does not in
 | `mpmath` | - | 1.3.0 | 1.3.0 |
 | `numpy` | 2.5.5 | 2.5.5 | 2.5.5 |
 | `onnxruntime` | 1.32.0 | 1.23.2 | 1.23.2 |
-| `opencv-contrib-python-headless` | 5.1.0.95 | 5.1.0.95 | 5.1.0.95 |
 | `opentelemetry-api` | 1.46.2 | 1.46.2 | 1.46.2 |
 | `ordered-set` | 4.1.0 | 4.1.0 | 4.1.0 |
 | `ormsgpack` | 1.13.1 | 1.13.1 | 1.13.1 |

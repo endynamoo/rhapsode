@@ -459,7 +459,7 @@ def apply(path: Path, prompt: str = "", force: bool = False) -> dict:
         return {"action": "missing"}
     if not detectors.available():
         _last_action = "no detectors"
-        _last_error = "opencv or onnxruntime is not importable in this build"
+        _last_error = "onnxruntime is not importable in this build"
         return {"action": "skipped", "reason": "detectors unavailable"}
 
     digest = _digest(path)

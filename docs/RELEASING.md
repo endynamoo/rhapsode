@@ -102,7 +102,7 @@ codesign --verify --deep --strict --verbose=2 dist/Rhapsode.app
 ```
 
 The sweep catches what a directory list misses: `Python.framework/Versions/*/Python`
-and similar binaries have **no file extension**, and `onnxruntime`/OpenCV ships
+and similar binaries have **no file extension**, and `onnxruntime` ships
 `.dylib`s inside `Contents/Frameworks`. Verify instead of assuming: after the
 first signed build run
 
@@ -111,7 +111,7 @@ codesign -dv --verbose=4 dist/Rhapsode.app        # Authority, TeamIdentifier, T
 code=$(mktemp -d); ditto -x -k "$DMG" "$code"; codesign --verify --deep --strict --verbose=2 "$code/Rhapsode.app"
 ```
 
-**Entitlements.** Start with none. CPython, onnxruntime and OpenCV do not need
+**Entitlements.** Start with none. CPython and onnxruntime do not need
 JIT or unsigned-executable-memory entitlements; WKWebView is a system framework,
 so library validation accepts it. Add an entitlement only after a *measured*
 failure names it — usually `com.apple.security.cs.disable-library-validation`

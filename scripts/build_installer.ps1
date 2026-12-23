@@ -95,14 +95,10 @@ if (-not $SkipBuild) {
     $buildLog = "$env:TEMP\pyi_build.log"
     $code = Invoke-Native $pyinstaller @('--noconfirm', '--clean', 'packaging\Rhapsode-win.spec') $buildLog
     if ($code) { Fail "pyinstaller failed ($code), see $buildLog" }
-    # OpenCV ships a 39 MB FFmpeg videoio DLL that nothing here calls: the app uses
-    # FaceDetectorYN, resize and a log-level call, all measured to work without it. It is
-    # also LGPL, so shipping it bought a licence obligation and no feature.
-    $videoio = Get-ChildItem 'dist\Rhapsode\_internal\cv2' -Filter 'opencv_videoio_ffmpeg*.dll' -ErrorAction SilentlyContinue
-    foreach ($file in $videoio) {
-        $mb = [math]::Round($file.Length / 1MB, 1)
-        Remove-Item $file.FullName -Force
-        Say "dropped $($file.Name) ($mb MB, unused)"
+    # OpenCV left the dependencies in issue #84; a cv2 folder here means a build venv
+    # that still has it, i.e. a bundle carrying ~160 MB nothing calls.
+    if (Test-Path 'dist\Rhapsode\_internal\cv2') {
+        Fail "the bundle contains cv2: build from a venv made from requirements.txt"
     }
 
     # Prove the Librarian runs inside the frozen app, not just in this checkout: one

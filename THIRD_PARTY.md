@@ -50,7 +50,6 @@ Two honest ways forward, and the maintainer's call:
 | eSpeak NG (`espeak-ng.dll`, `espeak-ng-data/`) | `espeakng-loader` wheel | **GPL-3.0** | The phonemiser engine and its dictionaries |
 | `libsndfile` (`libsndfile_x64.dll`) | inside the `soundfile` wheel | **LGPL-2.1** | Reading and writing the narration WAVs |
 | `libheif` (`libheif-*.dll`) | inside the `pillow-heif` wheel | **LGPL-3.0** | HEIC/HEIF decoding (Windows, Linux; skipped on macOS) |
-| FFmpeg (`opencv_videoio_ffmpeg*.dll`, 41 MB) | inside the `opencv-contrib-python-headless` wheel; **deleted from built distributions** | **LGPL-2.1-or-later** | Nothing — Rhapsode uses OpenCV only for `FaceDetectorYN` and `resize` |
 | `fugashi` / MeCab (`libmecab-*.dll`) | dependency of `misaki`'s Japanese path | MIT wrapper, MeCab triple-licensed (**we take BSD**) | Japanese tokenisation |
 | `certifi`, `tqdm` | PyPI | **MPL-2.0** (file-level copyleft) | CA bundle, progress bars |
 | `meteorjson` | PyPI, required by `langgraph-checkpoint-sqlite` | **MPL-2.0** AND (Apache-2.0 OR MIT); shipped unmodified, source on PyPI | JSON for the Librarian's saved approvals |
@@ -81,7 +80,6 @@ are the ones with real consequences, above.
 | `beautifulsoup4` | HTML/EPUB parsing | MIT |
 | `Pillow` | Image drawing and page images | MIT-CMU |
 | `pillow-heif` | HEIC/HEIF plugin (see `libheif` above) | BSD-3-Clause |
-| `opencv-contrib-python-headless` | YuNet face detection, image resizing (MIT packaging layer, Apache-2.0 OpenCV; the wheel also carries the FFmpeg above) | Apache-2.0 |
 | `winsdk` | On-device OCR and system APIs on Windows | MIT |
 | `pyobjc-framework-Vision` | On-device OCR on macOS | MIT |
 | `pywebview`, `pythonnet`, `clr-loader` | Native window | BSD-3-Clause / MIT / MIT |
@@ -199,11 +197,9 @@ directly instead of through `kokoro-onnx`'s tokenizer. Until that happens, this
 notice describes the actual state of the code, and a binary distribution carries
 GPL-3.0 obligations for those two components.
 
-Separately, `opencv-contrib-python-headless` is used for exactly two things —
-`FaceDetectorYN` and `resize` — yet its wheel adds 41 MB of bundled FFmpeg that
-Rhapsode never calls. Running `yunet.onnx` through `onnxruntime` (which already
-executes the other two detectors) and resizing with Pillow would remove that wheel
-from the bundle entirely.
+OpenCV is not a dependency any more (issue #84): `yunet.onnx` runs through
+`onnxruntime`, which already ran the other two detectors, so neither OpenCV nor the
+FFmpeg its wheel carried is shipped.
 
 ## Stills setup (shipped as a tool; the interpreter it needs may be fetched)
 
