@@ -15,6 +15,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import config, fluxweights, proc
@@ -35,7 +36,80 @@ MODELS = {
         "height": 720,
         "label": "FLUX.2 [klein] 4B — Fast",
     },
+    # The CPU profile's only preset (issue #81): the same model, a tile small enough to
+    # finish in minutes. Measured through the resident painter on four cores of a Ryzen 7
+    # 7800X3D at Idle priority, q4 transformer in bf16: 171 s and 164 s for two stills
+    # (~30 s reading the prompt, ~67 s a step, ~4 s decoding). 640x360 took ~120 s a step.
+    "flux2-klein-4b-cpu": {
+        "id": config.FLUX_WEIGHTS,
+        "steps": 2,
+        "width": 512,
+        "height": 288,
+        "label": "FLUX.2 [klein] 4B — CPU",
+    },
 }
+
+#: Seconds the painter may stay silent before it counts as hung. With progress lines a
+#: GPU still speaks every second or so; the longest CPU silence (reading the prompt plus
+#: the first step) was ~97 s on four fast cores, so the CPU window allows a machine
+#: many times slower than that.
+GPU_SILENCE_SECONDS = 900.0
+CPU_SILENCE_SECONDS = 1800.0
+
+
+def on_cpu() -> bool:
+    """Is the stills painter on the CPU (the CPU profile, anywhere but Apple Silicon)?"""
+    from . import profile
+
+    return profile.paints_on_cpu(config.PROFILE)
+
+
+def silence_timeout() -> float:
+    return CPU_SILENCE_SECONDS if on_cpu() else GPU_SILENCE_SECONDS
+
+
+class PaintCancelled(Exception):
+    """The reader pressed Cancel while this still was painting."""
+
+
+#: What a CPU still cost where it was measured (issue #81): 512x288, two steps, bf16, on
+#: four cores of a Ryzen 7 7800X3D, from the resident painter. Settings quotes it before
+#: this machine has painted anything, and says whose number it is.
+CPU_REFERENCE_SECONDS = 171
+CPU_REFERENCE_MACHINE = "four cores of a Ryzen 7 7800X3D"
+
+#: This machine's own last CPU still, kept across sessions so the estimate in Settings is
+#: the real one from the second session on.
+CPU_TIME_FILE = "cpu-still.json"
+
+
+def _record_cpu_time(stats: dict) -> None:
+    if not on_cpu() or not stats.get("seconds"):
+        return
+    try:
+        payload = {key: stats[key] for key in ("seconds", "width", "height", "steps") if key in stats}
+        payload["when"] = round(time.time())
+        (config.HOME / CPU_TIME_FILE).write_text(json.dumps(payload), "utf-8")
+    except OSError:
+        pass
+
+
+def cpu_estimate() -> dict:
+    """How long a CPU still takes, said before the first scene starts.
+
+    This machine's own last CPU still when there is one, otherwise the measured reference
+    with the machine it came from - never a number scaled from core counts, because the
+    CPU's bf16 support moves it more than the core count does.
+    """
+    spec = MODELS["flux2-klein-4b-cpu"]
+    base = {"width": spec["width"], "height": spec["height"], "steps": spec["steps"]}
+    try:
+        mine = json.loads((config.HOME / CPU_TIME_FILE).read_text("utf-8"))
+        if float(mine.get("seconds") or 0) > 0:
+            return {**base, "seconds": round(float(mine["seconds"])), "source": "this machine"}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {**base, "seconds": CPU_REFERENCE_SECONDS, "source": CPU_REFERENCE_MACHINE}
 
 DEFAULT_MODEL = "flux2-klein-4b"
 
@@ -162,7 +236,9 @@ class FluxWorker:
         self._proc = None
         self._err = None
         self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
         self._counter = 0
+        self._current: str | None = None
         self.ready_info: dict = {}
         self.last_job: dict = {}
         atexit.register(self.stop)
@@ -248,20 +324,60 @@ class FluxWorker:
             self._ensure()
             return dict(self.ready_info)
 
-    def run(self, job: dict, timeout: float = 900.0) -> None:
+    def run(self, job: dict, timeout: float | None = None, on_progress=None) -> None:
+        """Paint one job. `timeout` is how long the painter may stay *silent*.
+
+        The painter reports each stage (prompt, step n of N, decode) as it goes, so a
+        slow paint that is still moving is never mistaken for a hung one; `on_progress`
+        hears those reports.
+        """
+        timeout = silence_timeout() if timeout is None else timeout
         with self._lock:
             self._ensure()
             self._counter += 1
-            payload = dict(job, id=str(self._counter))
+            job_id = str(self._counter)
+            payload = dict(job, id=job_id)
             assert self._proc is not None and self._proc.stdin is not None
-            self._proc.stdin.write(json.dumps(payload) + "\n")
-            self._proc.stdin.flush()
-            answer = self._read_line(self._proc.stdout, timeout)
-            if answer is None:
-                self.stop()
-                raise ImageError("the painter stopped answering")
+            with self._write_lock:
+                self._proc.stdin.write(json.dumps(payload) + "\n")
+                self._proc.stdin.flush()
+            self._current = job_id
+            try:
+                while True:
+                    answer = self._read_line(self._proc.stdout, timeout)
+                    if answer is None:
+                        self.stop()
+                        raise ImageError("the painter stopped answering")
+                    if "progress" not in answer:
+                        break
+                    if on_progress is not None and str(answer.get("id")) == job_id:
+                        try:
+                            on_progress(dict(answer["progress"] or {}))
+                        except Exception:  # noqa: BLE001 - a report must never stop a paint
+                            pass
+            finally:
+                self._current = None
+            if answer.get("cancelled"):
+                raise PaintCancelled("cancelled")
             if not answer.get("ok"):
                 raise ImageError(str(answer.get("error") or "painting failed")[-900:])
+            # What the still cost, for Settings ("last still 212s, 512x288, 2 steps").
+            # It was read by painter_info() and never written, so the line never showed.
+            self.last_job = {key: value for key, value in answer.items() if key not in {"id", "ok"}}
+            _record_cpu_time(self.last_job)
+
+    def cancel(self) -> bool:
+        """Ask the painter to drop the job in hand. True when one was in flight."""
+        job_id, process = self._current, self._proc
+        if job_id is None or process is None or process.stdin is None:
+            return False
+        try:
+            with self._write_lock:
+                process.stdin.write(json.dumps({"op": "cancel", "id": job_id}) + "\n")
+                process.stdin.flush()
+        except (OSError, ValueError):
+            return False
+        return True
 
     def _close_log(self) -> None:
         handle, self._err = self._err, None
@@ -278,8 +394,9 @@ class FluxWorker:
             return
         try:
             if process.stdin is not None:
-                process.stdin.write('{"op": "quit"}\n')
-                process.stdin.flush()
+                with self._write_lock:
+                    process.stdin.write('{"op": "quit"}\n')
+                    process.stdin.flush()
             process.wait(timeout=5)
         except Exception:  # noqa: BLE001 - fall through to a hard kill
             try:
@@ -420,7 +537,7 @@ class FluxPythonBackend(ImageBackend):
 
     def generate(self, prompt: str, width: int, height: int, seed: int, out_path: Path,
                  init_image: Path | None = None, strength: float = 0.5,
-                 reference_image: Path | None = None) -> None:
+                 reference_image: Path | None = None, on_progress=None) -> None:
         spec = MODELS[self.model_key]
         script = self.script
         if script is None:
@@ -442,10 +559,13 @@ class FluxPythonBackend(ImageBackend):
 
         worker = self.worker()
         try:
-            worker.run(job, timeout=900)
+            worker.run(job, on_progress=on_progress)
             if out_path.exists() and out_path.stat().st_size > 1024:
                 return
             raise ImageError("the painter produced no image")
+        except PaintCancelled:
+            # Asked for, not a failure: a one-shot run would paint the still anyway.
+            raise
         except Exception as exc:  # noqa: BLE001 - fall back to a one-shot run
             self._last_error = str(exc)
             if getattr(worker, "alive", False):
@@ -481,13 +601,16 @@ class FluxPythonBackend(ImageBackend):
                 stdin=subprocess.DEVNULL, text=True, cwd=str(config.APP_ROOT),
                 env=env, errors="replace",
             )
+            # A one-shot run also loads the model, and on the CPU it reports nothing until
+            # it is done, so its whole run gets the silence window.
+            limit = silence_timeout()
             try:
-                out_text, err_text = child.communicate(timeout=900)
+                out_text, err_text = child.communicate(timeout=limit)
             except subprocess.TimeoutExpired as exc:
                 child.kill()
                 child.communicate()
                 raise ImageError(
-                    "FLUX stopped answering after 15 minutes; the still was skipped."
+                    f"FLUX stopped answering after {limit / 60:.0f} minutes; the still was skipped."
                 ) from exc
             if child.returncode != 0 or not out_path.exists():
                 tail = (err_text or out_text or "FLUX generation failed")[-900:]
@@ -533,6 +656,12 @@ def restart_painter() -> dict:
     image_gen.forget_backend()
     return painter_info()
 
+def cancel_paint() -> bool:
+    """Stop the still being painted now, if there is one. True when one was stopped."""
+    worker = _SHARED_WORKER
+    return bool(worker is not None and worker.cancel())
+
+
 def ram_info() -> dict:
     """Free and total system memory, in GiB, for the engine panel.
 
@@ -562,10 +691,21 @@ def ram_info() -> dict:
         return {
             "free_gib": round(status.ullAvailPhys / 2**30, 2),
             "total_gib": round(status.ullTotalPhys / 2**30, 2),
-            "floor_mib": int(float(os.environ.get("MURMUR_FLUX_RAM_FLOOR_MB", "6000"))),
+            "floor_mib": int(_ram_floor_mib()),
         }
     except Exception:
         return {}
+
+
+def _ram_floor_mib() -> float:
+    """The painter's own floor (fluxgen._ram_floor_mib), for the profile that is active.
+
+    The CPU profile keeps every weight in system memory, so its floor is the measured
+    peak; a GPU load only passes through it.
+    """
+    from . import fluxgen
+
+    return fluxgen._ram_floor_mib("cpu" if on_cpu() else "cuda")
 
 
 _PLACEHOLDER_WHY: str | None = None
@@ -633,7 +773,7 @@ def painter_info() -> dict:
     return info
 
 
-def paint_job(job: dict, timeout: float = 900.0) -> None:
+def paint_job(job: dict, timeout: float | None = None) -> None:
     """Send one raw job to the resident painter, falling back to a one-shot run.
 
     A second painter is refused by the machine-wide lock, so the fallback keeps a
@@ -643,6 +783,8 @@ def paint_job(job: dict, timeout: float = 900.0) -> None:
     try:
         backend.worker().run(job, timeout=timeout)
         return
+    except PaintCancelled:
+        raise
     except Exception as exc:  # noqa: BLE001 - try the slow path instead
         if not config.IMAGE_PYTHON.exists():
             raise
@@ -838,15 +980,36 @@ class FilmImages:
                     coldStart=False,
                     backend=backend.name, model=model or self._model_key,
                 )
+            extra = {}
+            if isinstance(backend, FluxPythonBackend):
+                extra["on_progress"] = _report_progress(label or "Painting the still")
             backend.generate(prompt, width, height, seed, out_path,
                              init_image=init_image, strength=strength,
-                             reference_image=reference_image)
+                             reference_image=reference_image, **extra)
             if backend.name == "placeholder":
                 marker.write_text("placeholder\n", "utf-8")
             else:
                 marker.unlink(missing_ok=True)
                 self._warm = True
             return backend.name
+
+
+def _report_progress(label: str):
+    """Turn the painter's stage reports into the activity record Cinema reads.
+
+    The first report also ends a cold start: the model is loaded once the painter is
+    encoding the prompt, so the label moves from loading to painting there.
+    """
+    def report(update: dict) -> None:
+        stage = str(update.get("stage") or "")
+        fields = {"stage": stage, "stageAt": round(time.time(), 3), "coldStart": False}
+        if stage == "step":
+            fields.update(step=int(update.get("step") or 0), steps=int(update.get("steps") or 0))
+        elif stage == "prompt":
+            fields.update(step=0, steps=None)
+        activity.phase("painting", label, **fields)
+
+    return report
 
 
 image_gen = FilmImages()

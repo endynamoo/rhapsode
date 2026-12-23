@@ -20,9 +20,8 @@ This is a plan plus the architecture it requires.
   Tesseract on Linux.
 - TTS provider selection through `MURMUR_TTS_PROVIDER` / `ONNX_PROVIDER`.
 - One stills engine: FLUX.2 [klein] 4B, through mflux on Apple MLX or diffusers
-  in `image-venv` on CUDA/ROCm. CPU painting is not implemented: it is
-  planned for the 0.4 refactor, and until then a machine with no GPU shows
-  placeholder stills while the reader, narration and export work normally.
+  in `image-venv` on CUDA/ROCm, or on the CPU through the `cpu` profile: small
+  512x288 stills, a few minutes each (docs/STILLS.md, "Painting on the CPU").
 - Capability probe exposed through `/api/health`.
 - Pillow-based TIFF/BMP/WebP conversion with a `sips` fallback; HEIC uses
   `pillow-heif` when installed.
@@ -46,14 +45,14 @@ build exists.
 | Tier | Platform | Window | TTS | OCR | Films (High) | Films (Fast) | Package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A (current) | macOS 13+, Apple Silicon | WKWebView | Kokoro ONNX (CPU/CoreML) | Vision | FLUX.2 klein via MLX | FLUX.2 klein 720p (MLX) | `.app` + DMG |
-| A | macOS Intel | WKWebView | Kokoro ONNX CPU | Vision | placeholder (CPU painting planned for 0.4) | placeholder | `.app` + DMG |
+| A | macOS Intel | WKWebView | Kokoro ONNX CPU | Vision | CPU, 512x288 (image-venv by hand) | same | `.app` + DMG |
 | B | Windows 11, NVIDIA | WebView2 | Kokoro ONNX (CUDA provider) | Windows OCR | FLUX.2 klein via diffusers CUDA (≥12 GB) | FLUX.2 klein 720p CUDA | Inno Setup installer |
 | B | Windows 11, AMD (ROCm) | WebView2 | Kokoro ONNX (CPU or DirectML) | Windows OCR | FLUX.2 klein via diffusers ROCm (≥12 GB) | FLUX.2 klein 720p ROCm | Inno Setup installer |
 | B | Windows 11, Intel | WebView2 | Kokoro ONNX (DirectML/OpenVINO) | Windows OCR | placeholder (no FLUX path yet) | placeholder | Inno Setup installer |
 | B | Linux, NVIDIA | GTK/WebKitGTK | Kokoro ONNX (CUDA) | Tesseract | FLUX.2 klein diffusers CUDA | FLUX.2 klein 720p CUDA | AppImage + deb |
 | C | Linux, AMD | GTK/WebKitGTK | Kokoro ONNX (ROCm) | Tesseract | FLUX.2 klein diffusers ROCm | FLUX.2 klein 720p ROCm | AppImage + deb |
 | C | Linux, Intel | GTK/WebKitGTK | Kokoro ONNX (OpenVINO) | Tesseract | placeholder | placeholder | AppImage + deb |
-| C | Any, no GPU | any | Kokoro ONNX CPU | OS/Tesseract | placeholder (CPU painting planned for 0.4) | placeholder | same |
+| C | Any, no GPU | any | Kokoro ONNX CPU | OS/Tesseract | FLUX.2 klein on the CPU, 512x288 | same | same |
 
 Definitions:
 
@@ -61,8 +60,9 @@ Definitions:
 - **Fast** = quick preview quality; must finish a chapter in minutes on the
   target machine.
 - **CPU-only** must still open, read, highlight, export audio, and show stills;
-  film generation may take hours but must not crash. Today such a machine gets
-  placeholder stills: CPU painting is planned for 0.4, not shipped.
+  film generation may take hours but must not crash. The `cpu` profile paints
+  512x288 stills there, about 3 minutes each on four fast cores, with progress and
+  Cancel in Cinema.
 
 ---
 
@@ -122,7 +122,7 @@ classDiagram
     class DiffusersDirectMLBackend
     class DiffusersRocmBackend
     class OpenVinoBackend
-    %% CpuFluxBackend is planned for 0.4, not implemented today.
+    %% CPU painting is the diffusers backend with the cpu profile (issue #81).
     class CpuFluxBackend
     class PlaceholderBackend
 

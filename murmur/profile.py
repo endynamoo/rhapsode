@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -49,9 +50,28 @@ PROFILES: dict[str, dict] = {
         "reserve_mib": 0,
         "quality": "fast",
         "polish": False,
-        "why": "no usable GPU: placeholder stills, reader unaffected",
+        "why": "no usable GPU: small stills painted on the CPU, a few minutes each",
     },
 }
+
+#: Written into every saved profile. A file without it predates CPU painting: back then
+#: "cpu" meant placeholder stills, so on a machine with a card it is replaced (see load).
+FORMAT = 2
+
+
+def _apple_silicon() -> bool:
+    return sys.platform == "darwin" and platform.machine() == "arm64"
+
+
+def paints_on_cpu(active: dict | None) -> bool:
+    """Does this profile put the stills painter on the CPU (issue #81)?
+
+    The `cpu` profile does - except on Apple Silicon. A Mac has no VRAM figure to read,
+    so it always lands on `cpu`, but there mflux paints on the GPU through MLX and the
+    profile's precision is never read. Everything that sizes or trims work for the CPU
+    asks this, not the profile name, so an M-series Mac keeps its full-size stills.
+    """
+    return bool(active) and active.get("profile") == "cpu" and not _apple_silicon()
 
 
 def recommend(vram_gb: float | None) -> str:
@@ -78,10 +98,13 @@ def load(home: Path, *, write: bool = True) -> dict:
 
     A saved profile this build cannot honour is treated as a recommendation, not a
     setting: 0.3.0 shipped a "cpu" button that turned every scene into a placeholder, the
-    button is gone, and a machine that once chose it stayed in placeholder mode forever
-    with copy that blamed its hardware. The file is rewritten when that happens, so the
-    state does not come back on the next start - unless `write` is False (a read-only
-    process such as the MCP server leaves the file to the app).
+    button was removed, and a machine that once chose it stayed in placeholder mode
+    forever with copy that blamed its hardware. The file is rewritten when that happens,
+    so the state does not come back on the next start - unless `write` is False (a
+    read-only process such as the MCP server leaves the file to the app).
+
+    Now that the CPU profile paints (issue #81) it can be chosen on purpose, so only an
+    old-format file (no `format`) is reconciled; a CPU choice saved since is kept.
     """
     file = path(home)
     RECONCILED.clear()
@@ -92,7 +115,7 @@ def load(home: Path, *, write: bool = True) -> dict:
     recommended = recommend(_detect_vram())
     saved = data.get("profile")
     name = saved or recommended
-    if saved == "cpu" and recommended != "cpu":
+    if saved == "cpu" and recommended != "cpu" and int(data.get("format") or 1) < FORMAT:
         # The card can paint; the stored answer cannot. Say so once and move on.
         RECONCILED.update({"was": "cpu", "now": recommended})
         name = recommended
@@ -118,7 +141,7 @@ def save(home: Path, name: str | None = None, **overrides) -> dict:
     profile.update({key: value for key, value in overrides.items() if value is not None})
     file = path(home)
     file.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"profile": name or "balanced", **profile}
+    payload = {"profile": name or "balanced", "format": FORMAT, **profile}
     file.write_text(json.dumps(payload, indent=2), "utf-8")
     return payload
 
@@ -159,6 +182,10 @@ def activate(home: Path, name: str, **overrides) -> dict:
         patch["filmQuality"] = loaded["quality"]
     if "polish" in loaded:
         patch["polishStills"] = bool(loaded["polish"])
+    if paints_on_cpu(loaded):
+        # A still is minutes on the CPU: paint the scene on screen, not ten ahead, and
+        # never a second pass. The reader can turn Scenes back on; polish stays off.
+        patch.update(autoScenes=False, polishStills=False, polishFaces=False)
     if patch:
         store.set_settings(patch)
     return loaded

@@ -144,8 +144,26 @@ def _seed(doc_id: str, chapter: int, index: int) -> int:
     return int(digest[:8], 16) % (2**31 - 1)
 
 
+def lean() -> bool:
+    """Paint each still once, with nothing extra: the CPU profile (issue #81).
+
+    A GPU still costs seconds, so the pipeline spends a few on extras - a character
+    reference painted first, a repaint when a gutter shows, an inpaint over stray
+    lettering. On the CPU each of those is another three or more minutes, so a scene
+    is one text-to-image paint and any gutter is cropped instead of repainted.
+    """
+    return imaging.on_cpu()
+
+
 def film_model() -> tuple[str, int, int]:
-    """Quality preset: model key, width, height. Both tiers are FLUX.2 klein."""
+    """Quality preset: model key, width, height. Every tier is FLUX.2 klein.
+
+    The CPU profile has one size, whatever Manga quality says: High's 1080p would take
+    most of an hour per still there.
+    """
+    if lean():
+        spec = imaging.MODELS["flux2-klein-4b-cpu"]
+        return "flux2-klein-4b-cpu", spec["width"], spec["height"]
     quality = store.get_settings().get("filmQuality", "high")
     if quality == "fast":
         return "flux2-klein-4b-fast", 1280, 720
@@ -919,7 +937,7 @@ def _paint_scene(doc: dict, chapter: int, scene: Scene,
         # frame as img2img made consecutive shots nearly identical, so anchor
         # every character shot to a clean portrait and let scenery stand alone.
         reference = None
-        if shot in {"establishing wide shot", "detail insert"}:
+        if shot in {"establishing wide shot", "detail insert"} or lean():
             sheet = None
         else:
             activity.phase("reference", "Painting the character reference first")
@@ -942,21 +960,22 @@ def _paint_scene(doc: dict, chapter: int, scene: Scene,
         # instead of running gutter cleanup over a prompt card.
         activity.finish("placeholder", imaging.placeholder_reason())
         return path
-    if _has_gutter(path):
+    repaint = model.startswith("flux") and not lean()
+    if _has_gutter(path) and not lean():
         generate(
             "ONE single continuous full-bleed manga illustration, one moment, one "
             "camera angle, no split panels, no comic page. " + prompt,
             use_seed + 501, force=True,
         )
-    if _has_gutter(path) or _has_lettering(path):
+    if _has_gutter(path) or (repaint and _has_lettering(path)):
         activity.phase("cleanup", "Cleaning up borders and lettering")
     if _has_gutter(path):
-        if model.startswith("flux"):
+        if repaint:
             _clean_lettering(path, scene, model, width, height)
             _finish_still(path)
         if _has_gutter(path):
             _crop_gutter(path)
-    if model.startswith("flux") and _has_lettering(path):
+    if repaint and _has_lettering(path):
         _clean_lettering(path, scene, model, width, height)
         _finish_still(path)
         if _has_gutter(path):
@@ -1265,9 +1284,13 @@ class ScenePainter:
                 self._active.add(key)
             ok = False
             error = ""
+            cancelled = False
             try:
                 ensure_scene_image(doc, chapter, scene, before, prev_text, next_text, anchor=anchor)
                 ok = True
+            except imaging.PaintCancelled:
+                # The reader asked for it: not a failure, and nothing to retry.
+                cancelled = True
             except Exception as exc:
                 # Swallowing this left a failed scene indistinguishable from a
                 # slow one until the next poll; keep the reason for the UI.
@@ -1276,14 +1299,16 @@ class ScenePainter:
                 with self._lock:
                     self._pending.discard(key)
                     self._active.discard(key)
-                    if ok:
+                    if ok or cancelled:
                         self._failed.discard(key)
                         self._errors.pop(key, None)
                     else:
                         self._failed.add(key)
                         if error:
                             self._errors[key] = error
-                if not ok:
+                if cancelled:
+                    activity.finish("cancelled", f"Scene {scene.index + 1} cancelled")
+                elif not ok:
                     activity.finish(
                         "failed",
                         f"Scene {scene.index + 1} could not be painted",
@@ -1326,6 +1351,35 @@ class ScenePainter:
             "done": done, "total": len(scenes), "pending": pending,
             "failed": failed, "active": active, "error": error,
         }
+
+    def cancel(self, doc_id: str) -> dict:
+        """Cancel: drop this document's queued scenes and stop the one painting.
+
+        Only a still of this document is stopped - Cancel in one book must not throw
+        away a paint another surface asked for.
+        """
+        dropped = 0
+        with self._lock:
+            self._pending = {
+                key for key in self._pending
+                if key[0] != doc_id or key in self._active
+            }
+            kept = []
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item[0]["id"] != doc_id:
+                    kept.append(item)
+                else:
+                    dropped += 1
+                self._queue.task_done()
+            for item in kept:
+                self._queue.put(item)
+            painting = any(key[0] == doc_id for key in self._active)
+        stopped = painting and activity.snapshot().get("doc") == doc_id and imaging.cancel_paint()
+        return {"dropped": dropped, "stopped": bool(stopped)}
 
     def clear(self, doc_id: str) -> None:
         with self._lock:

@@ -17,13 +17,24 @@ weights leave no headroom for a batch of two).
 """
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import sys
-import threading
-import time
-from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    # `python murmur/fluxgen.py` puts murmur/ first on sys.path, where profile.py shadows the
+    # stdlib module and torch's cProfile import dies ("module 'profile' has no attribute
+    # 'run'"). The app runs this file with -I, which never adds the folder; a hand-run gets
+    # the same treatment here, before anything else is imported.
+    _here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [entry for entry in sys.path
+                   if os.path.abspath(entry or os.getcwd()) != _here]
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+import queue  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 DEFAULT_MODEL_ID = "black-forest-labs/FLUX.2-klein-4B"
 #: MURMUR_FLUX_MODEL is a deliberate escape hatch for someone who wants other weights: those
@@ -75,7 +86,31 @@ def watch_parent() -> bool:
     return True
 
 
+def _requested() -> str:
+    """The precision the engine profile asked for (MURMUR_FLUX_PRECISION)."""
+    return (os.environ.get("MURMUR_FLUX_PRECISION") or "").strip().lower()
+
+
+def cpu_chosen() -> bool:
+    """Is painting on the CPU a decision someone made?
+
+    The CPU profile says so (Settings, or a machine with no usable GPU); so does
+    MURMUR_ALLOW_CPU_FILM, the hand-run switch. Without either, a painter that finds no
+    GPU is a broken GPU install, and a 1080p still on the CPU would take an hour.
+    """
+    return _requested() == "cpu" or bool(os.environ.get("MURMUR_ALLOW_CPU_FILM"))
+
+
+def _cpu_refusal() -> str:
+    return ("no GPU is visible to torch; refusing to paint on the CPU at this profile's "
+            "size. Choose the CPU profile in Settings to paint small stills on the CPU.")
+
+
 def _device(torch) -> str:
+    if _requested() == "cpu":
+        # Chosen, not detected: a machine whose card is too small for the model still has
+        # torch.cuda available, and the CPU profile must not paint on it anyway.
+        return "cpu"
     if torch.cuda.is_available():
         return "cuda"
     mps = getattr(torch.backends, "mps", None)
@@ -117,11 +152,28 @@ def _ram() -> tuple[float, float]:
         return 0.0, 0.0
 
 
-def _ram_floor_mib() -> float:
+#: Free RAM a GPU load needs: the weights pass through system memory on their way to the
+#: card, then mostly leave it.
+GPU_RAM_FLOOR_MIB = 6000.0
+
+#: Peak resident memory of a CPU paint at 512x288, measured (issue #81): the q4
+#: transformer plus the bf16 text encoder and VAE peaked at 11.9 GiB; the bf16
+#: transformer instead of q4 at 15.8 GiB. On the CPU the weights never leave system
+#: memory, so the floor is that peak plus 1.5 GiB for the reader and the OS.
+CPU_PEAK_GIB = {"q4": 11.9, "bf16": 15.8}
+CPU_HEADROOM_GIB = 1.5
+
+
+def _cpu_floor_mib(precision: str) -> float:
+    return (CPU_PEAK_GIB.get(precision, CPU_PEAK_GIB["bf16"]) + CPU_HEADROOM_GIB) * 1024
+
+
+def _ram_floor_mib(device: str = "cuda", precision: str = "q4") -> float:
+    default = _cpu_floor_mib(precision) if device == "cpu" else GPU_RAM_FLOOR_MIB
     try:
-        return float(os.environ.get("MURMUR_FLUX_RAM_FLOOR_MB", "6000"))
+        return float(os.environ.get("MURMUR_FLUX_RAM_FLOOR_MB", default))
     except ValueError:
-        return 6000.0
+        return default
 
 
 def _vram(torch) -> tuple[float, float]:
@@ -226,23 +278,23 @@ def _plan(torch, device: str) -> dict:
     (Qwen3, ~8 GiB in bf16) only fits on bigger cards and stays on the CPU
     elsewhere. Encoding a prompt on the CPU costs seconds, once per prompt.
     """
+    ram_free, ram_total = _ram()
+    if device == "cpu":
+        # Its own floor, which depends on which transformer is on disk.
+        return _cpu_plan(ram_free, ram_total)
     reserve = _reserve_mib(torch)
     free, total = _vram(torch)
-    ram_free, ram_total = _ram()
-    floor = _ram_floor_mib()
+    floor = _ram_floor_mib(device)
     if ram_free and ram_free < floor:
         raise SystemExit(
             f"refusing to paint: only {ram_free:.0f} MiB of {ram_total:.0f} MiB system "
             f"memory is free (floor {floor:.0f} MiB). Close something first - loading "
             "the model needs RAM as well as VRAM."
         )
-    requested = (os.environ.get("MURMUR_FLUX_PRECISION") or "").strip().lower()
+    requested = _requested()
     text_device = (os.environ.get("MURMUR_FLUX_TEXT_DEVICE") or "").strip().lower()
     gguf = _gguf_path()
     offload = os.environ.get("MURMUR_FLUX_OFFLOAD") == "1"
-
-    if requested == "cpu":
-        raise SystemExit("the engine profile is cpu: stills fall back to the placeholder")
 
     if device != "cuda":
         return {"precision": "bf16", "offload": offload, "text_device": device, "why": "non-cuda device"}
@@ -292,6 +344,50 @@ def _plan(torch, device: str) -> dict:
     )
 
 
+def _cpu_plan(ram_free: float, ram_total: float) -> dict:
+    """Paint on the CPU: everything resident in system memory, in bfloat16.
+
+    bf16, not float32. The 4B transformer and the Qwen3 text encoder are ~16 GB of
+    float32 weights, more than a typical machine with no GPU has free. bf16 halves that,
+    and oneDNN runs bf16 matmuls natively on any AVX-512 or AMX CPU (and through a
+    conversion elsewhere). Measured on a torch built without MKL, a float32 Linear ran
+    at 23 GFLOP/s against 822 for bf16. The q4 transformer is used when it is on disk:
+    it is the same file the GPU profiles load, it peaked at 11.9 GiB against 15.8 for the
+    bf16 transformer, and its steps were no slower (83 s against ~90 s, four cores).
+    """
+    gguf = _gguf_path()
+    precision = "q4" if gguf else "bf16"
+    floor = _ram_floor_mib("cpu", precision)
+    if ram_free and ram_free < floor:
+        raise SystemExit(
+            f"refusing to paint on the CPU: {ram_free / 1024:.1f} of {ram_total / 1024:.1f} GiB "
+            f"of memory is free, and the model needs about {floor / 1024:.1f} GiB for as long "
+            "as it is loaded. Close other programs first."
+        )
+    return {
+        "precision": precision,
+        "gguf": gguf,
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "offload": False,
+        "text_device": "cpu",
+        "why": (
+            "painting on the CPU in bfloat16"
+            + (" with the q4 transformer" if gguf else "")
+            + (f"; {ram_free / 1024:.1f} of {ram_total / 1024:.1f} GiB RAM free" if ram_free else "")
+        ),
+    }
+
+
+def _dtype(torch, plan: dict, device: str):
+    """The dtype the plan chose. GPU plans paint in bf16; the CPU plan names its own.
+
+    This replaced a `dtype` that _load computed (float32 on the CPU) and then never
+    passed on: both loads were hard-wired to bf16, so the CPU branch had never run.
+    """
+    return getattr(torch, plan.get("dtype") or "bfloat16")
+
+
 def _pinned_revision() -> str | None:
     """The fixed commit for the default weights; None for a MURMUR_FLUX_MODEL override."""
     if MODEL_ID != DEFAULT_MODEL_ID:
@@ -333,7 +429,7 @@ def _ensure_weights(q4: bool) -> None:
 def _load(torch, device: str, plan: dict):
     from diffusers import Flux2KleinPipeline
 
-    dtype = torch.bfloat16 if device != "cpu" else torch.float32
+    dtype = _dtype(torch, plan, device)
     q4 = bool(plan.get("precision") == "q4" and plan.get("gguf"))
     _ensure_weights(q4)
     revision = _pinned_revision()
@@ -347,19 +443,19 @@ def _load(torch, device: str, plan: dict):
             # would only apply to the checkpoint, which is a local file here.
             config_revision=revision,
             subfolder="transformer",
-            quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
-            torch_dtype=torch.bfloat16,
+            quantization_config=GGUFQuantizationConfig(compute_dtype=dtype),
+            torch_dtype=dtype,
         )
         pipe = Flux2KleinPipeline.from_pretrained(
-            MODEL_ID, revision=revision, transformer=transformer, torch_dtype=torch.bfloat16
+            MODEL_ID, revision=revision, transformer=transformer, torch_dtype=dtype
         )
         # A quantized transformer cannot cast itself, and image conditioning hands
         # it float32 latents ("expected mat1 and mat2 to have the same dtype").
         # Cast floating inputs at the boundary instead.
-        pipe.transformer.forward = _cast_inputs(pipe.transformer.forward, torch.bfloat16)
+        pipe.transformer.forward = _cast_inputs(pipe.transformer.forward, dtype)
     else:
         pipe = Flux2KleinPipeline.from_pretrained(
-            MODEL_ID, revision=revision, torch_dtype=torch.bfloat16
+            MODEL_ID, revision=revision, torch_dtype=dtype
         )
 
     if plan.get("offload"):
@@ -412,7 +508,22 @@ def _stats(torch, device: str, started: float, mode: str, width: int, height: in
     return out
 
 
-def _paint(pipe, torch, device: str, job: dict, cache: dict | None = None):
+def _step_callback(progress, steps: int) -> dict:
+    """diffusers' per-step hook, turned into progress lines (stage, step, steps)."""
+    if progress is None:
+        return {}
+
+    def on_step(_pipe, index, _timestep, callback_kwargs):
+        progress(stage="step", step=index + 1, steps=steps)
+        if index + 1 >= steps:
+            progress(stage="decode")
+        return callback_kwargs
+
+    return {"callback_on_step_end": on_step}
+
+
+def _paint(pipe, torch, device: str, job: dict, cache: dict | None = None, progress=None):
+    """Paint one job. `progress(**fields)` hears the stages: prompt, step n/N, decode."""
     from PIL import Image
 
     cache = cache if cache is not None else {}
@@ -439,9 +550,12 @@ def _paint(pipe, torch, device: str, job: dict, cache: dict | None = None):
             "num_inference_steps": int(job.get("steps", 2)),
             "guidance_scale": float(job.get("guidance", 1.0)),
             "generator": torch.Generator(device=device).manual_seed(int(job.get("seed", 1))),
+            **_step_callback(progress, int(job.get("steps", 2))),
         }
         try:
             pipeline = _inpaint_pipeline(pipe, torch, device, cache)
+            if progress is not None:
+                progress(stage="prompt")
             try:
                 result = pipeline(**kwargs).images[0]
             except TypeError:
@@ -451,6 +565,8 @@ def _paint(pipe, torch, device: str, job: dict, cache: dict | None = None):
             result.save(out_path, format="PNG")
             return out_path, _stats(torch, device, started, "inpaint", width, height,
                                     int(job.get("steps", 2)))
+        except Cancelled:
+            raise
         except Exception as exc:  # noqa: BLE001
             # A quantized transformer cannot be re-dtyped into the inpaint
             # pipeline. Edit mode plus the caller's masked blend does the same job:
@@ -464,6 +580,7 @@ def _paint(pipe, torch, device: str, job: dict, cache: dict | None = None):
         "num_inference_steps": int(job.get("steps", 2)),
         "guidance_scale": float(job.get("guidance", 1.0)),
         "generator": torch.Generator(device=device).manual_seed(int(job.get("seed", 1))),
+        **_step_callback(progress, int(job.get("steps", 2))),
     }
     if reference and Path(reference).exists():
         kwargs["image"] = Image.open(reference).convert("RGB").resize((width, height))
@@ -471,6 +588,10 @@ def _paint(pipe, torch, device: str, job: dict, cache: dict | None = None):
             # Only inpaint-style pipelines accept this; text2img ignores it.
             kwargs["strength"] = float(job["strength"])
 
+    if progress is not None:
+        # The prompt is encoded inside the call, before the first step: on the CPU that is
+        # tens of seconds the reader would otherwise see as nothing happening.
+        progress(stage="prompt")
     try:
         image = pipe(**kwargs).images[0]
     except TypeError:
@@ -500,10 +621,12 @@ def generate(
     import torch
 
     device = _device(torch)
-    if device == "cpu" and not os.environ.get("MURMUR_ALLOW_CPU_FILM"):
-        raise SystemExit("no GPU is visible to torch; refusing to paint on the CPU")
+    if device == "cpu" and not cpu_chosen():
+        raise SystemExit(_cpu_refusal())
 
     plan = _plan(torch, device)
+    if device == "cpu":
+        _yield_to_the_reader()
     print(f"fluxgen: {plan['why']}", file=sys.stderr, flush=True)
     try:
         pipe = _load(torch, device, plan)
@@ -631,8 +754,8 @@ def serve() -> int:
 
     _watch_parent(os.getppid())
     device = _device(torch)
-    if device == "cpu" and not os.environ.get("MURMUR_ALLOW_CPU_FILM"):
-        print(json.dumps({"ready": False, "error": "no GPU visible to torch"}), flush=True)
+    if device == "cpu" and not cpu_chosen():
+        print(json.dumps({"ready": False, "error": _cpu_refusal()}), flush=True)
         return 2
 
     lock = _claim_lock()
@@ -648,55 +771,146 @@ def serve() -> int:
             pass
 
 
-def _serve_loop(torch, device: str) -> int:
+class Cancelled(Exception):
+    """The app asked for the job in hand to stop."""
+
+
+class _Jobs:
+    """stdin, read on its own thread so a cancel can arrive while a job is painting.
+
+    Jobs used to be read between paints only, which was fine while a still took ten
+    seconds. On the CPU one takes minutes, and Cancel has to reach the painter during it.
+    A cancel names the job it is for: one that arrives after that job finished must not
+    stop the next.
+    """
+
+    def __init__(self, stream) -> None:
+        self.queue: queue.Queue = queue.Queue()
+        self.cancelled: set[str] = set()
+        threading.Thread(target=self._read, args=(stream,), name="jobs", daemon=True).start()
+
+    def _read(self, stream) -> None:
+        for line in stream:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                job = json.loads(line)
+            except ValueError as exc:
+                self.queue.put({"op": "bad", "error": f"bad job: {exc}"})
+                continue
+            if job.get("op") == "cancel":
+                self.cancelled.add(str(job.get("id")))
+                continue
+            self.queue.put(job)
+        self.queue.put({"op": "quit"})
+
+
+def _cancel_hook(torch, jobs: "_Jobs", job_id: str):
+    """Stop mid-step: every module checks for a cancel before it runs.
+
+    diffusers' own interrupt flag is read once per step, and one CPU step takes minutes.
+    A global forward pre-hook raises inside the step instead, within a block or two.
+    """
+    def check(_module, _args):
+        if job_id in jobs.cancelled:
+            raise Cancelled(job_id)
+
+    return torch.nn.modules.module.register_module_forward_pre_hook(check)
+
+
+def _yield_to_the_reader() -> None:
+    """On the CPU, run below normal priority: the reader narrates on the same cores.
+
+    Kokoro speaks on the CPU too. A painter at normal priority starved it, and a
+    stutter in the voice is worse than a still that lands a little later.
+    """
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            IDLE_PRIORITY_CLASS = 0x00000040
+            BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+            kernel32 = ctypes.windll.kernel32
+            current = kernel32.GetPriorityClass(kernel32.GetCurrentProcess())
+            # Only ever lower it: a painter someone started at Idle stays at Idle.
+            if current not in (IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS):
+                kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
+        else:
+            os.nice(10)
+    except Exception:  # noqa: BLE001 - priority is a courtesy, never a reason to stop
+        pass
+
+
+def _say(payload: dict) -> None:
+    print(json.dumps(payload), flush=True)
+
+
+def _serve_loop(torch, device: str, stdin=None) -> int:
     try:
         plan = _plan(torch, device)
     except SystemExit as exc:
-        print(json.dumps({"ready": False, "error": str(exc)}), flush=True)
+        _say({"ready": False, "error": str(exc)})
         return 2
+    if device == "cpu":
+        _yield_to_the_reader()
     try:
         pipe = _load(torch, device, plan)
     except RuntimeError as exc:
-        if "out of memory" not in str(exc).lower():
+        # On the CPU there is nowhere to offload to: the error is the answer.
+        if "out of memory" not in str(exc).lower() or device == "cpu":
             raise
         torch.cuda.empty_cache()
         pipe = _load(torch, device, dict(plan, offload=True))
         plan["why"] += "; retried with CPU offload after an OOM"
-    print(json.dumps({"ready": True, "model": MODEL_ID, "vram": plan["why"], "precision": plan.get("precision")}), flush=True)
+    _say({"ready": True, "model": MODEL_ID, "vram": plan["why"], "precision": plan.get("precision"),
+          "device": device})
 
+    jobs = _Jobs(stdin if stdin is not None else sys.stdin)
     cache: dict = {}
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            job = json.loads(line)
-        except ValueError as exc:
-            print(json.dumps({"ok": False, "error": f"bad job: {exc}"}), flush=True)
-            continue
+    while True:
+        job = jobs.queue.get()
         if job.get("op") == "quit":
             break
+        if job.get("op") == "bad":
+            _say({"ok": False, "error": job.get("error")})
+            continue
+        job_id = str(job.get("id"))
+
+        def progress(**fields) -> None:
+            _say({"id": job.get("id"), "progress": fields})
+
+        hook = _cancel_hook(torch, jobs, job_id)
         try:
-            _path, stats = _paint(pipe, torch, device, job, cache)
-            print(json.dumps({"id": job.get("id"), "ok": True, **stats}), flush=True)
+            _path, stats = _paint(pipe, torch, device, job, cache, progress)
+            _say({"id": job.get("id"), "ok": True, **stats})
+        except Cancelled:
+            _say({"id": job.get("id"), "ok": False, "cancelled": True, "error": "cancelled"})
         except Exception as exc:  # noqa: BLE001 - reported, never fatal
             # Running out of memory once should not kill the resident painter: move
             # the text encoder to the CPU and try the same job again. Losing the
             # worker costs a full reload, and the fallback leaves the GPU pinned.
             message = str(exc)
-            if "out of memory" in message.lower() and getattr(pipe, "text_encoder", None) is not None:
+            if ("out of memory" in message.lower() and device != "cpu"
+                    and getattr(pipe, "text_encoder", None) is not None):
                 try:
                     pipe.text_encoder.to("cpu")
                     if device == "cuda":
                         torch.cuda.empty_cache()
                     print(json.dumps({"notice": "oom: text encoder moved to the CPU, retrying"}),
                           file=sys.stderr, flush=True)
-                    _path, stats = _paint(pipe, torch, device, job, cache)
-                    print(json.dumps({"id": job.get("id"), "ok": True, **stats}), flush=True)
+                    _path, stats = _paint(pipe, torch, device, job, cache, progress)
+                    _say({"id": job.get("id"), "ok": True, **stats})
+                    continue
+                except Cancelled:
+                    _say({"id": job.get("id"), "ok": False, "cancelled": True, "error": "cancelled"})
                     continue
                 except Exception as retry_exc:  # noqa: BLE001
                     message = f"OOM (retry with the encoder on the CPU failed: {retry_exc})"
-            print(json.dumps({"id": job.get("id"), "ok": False, "error": message[-500:]}), flush=True)
+            _say({"id": job.get("id"), "ok": False, "error": message[-500:]})
+        finally:
+            hook.remove()
+            jobs.cancelled.discard(job_id)
     return 0
 
 

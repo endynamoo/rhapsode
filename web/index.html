@@ -133,6 +133,7 @@
       <div class="cinema-loading" id="cinemaLoading" hidden>
         <span class="dot"></span><span id="cinemaLoadingText">Waiting for the stills engine…</span>
         <div class="cinema-progress"><i id="cinemaProgressFill"></i></div>
+        <button class="chip" id="cinemaCancel" hidden>Cancel</button>
         <button class="chip" id="cinemaRetry" hidden>Retry scene</button>
       </div>
       <div class="cinema-shade"></div>
@@ -390,10 +391,11 @@
             <button data-engine-profile="lite">Lite</button>
             <button data-engine-profile="balanced">Balanced</button>
             <button data-engine-profile="max">Max</button>
+            <button data-engine-profile="cpu">CPU</button>
           </div>
           <button class="btn-ghost" id="restartEngine" type="button">Restart engine</button>
         </div>
-        <p class="engine-status" id="engineCpuNote">No usable GPU? Reading, narration and export still work; CPU painting is planned for 0.4.</p>
+        <p class="engine-status" id="engineCpuNote">No usable GPU? CPU paints small 512x288 stills on the processor, a few minutes each. Reading, narration and export never need a GPU.</p>
       </div>
       <div class="setting" id="polishRow">
         <div><label>Polish stills</label><p>Re-draw each painted still once to settle hands, faces and ink; doubles painting time</p>

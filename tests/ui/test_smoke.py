@@ -105,6 +105,12 @@ class SmokeTests(unittest.TestCase):
             "MURMUR_PORT": str(cls.port),
             "MURMUR_SEMANTIC": "off",
         }
+        # The engine profile comes from the card, so a runner with no GPU (CI) got the CPU
+        # profile and a desktop got a GPU one - and since issue #81 the CPU profile locks
+        # the polish and quality controls these journeys click. Pin a GPU profile so every
+        # machine runs the same journeys; the CPU locks have their own test below.
+        (Path(cls.home.name) / "engine.json").write_text(
+            json.dumps({"profile": "balanced", "format": 2}), "utf-8")
         cls.log = (Path(cls.home.name) / "server.log").open("wb")
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "murmur"],
@@ -336,14 +342,16 @@ class SmokeTests(unittest.TestCase):
         status = self.page.locator("#remoteStatus").inner_text()
         self.assertIn("off", status.lower(), status)
         profiles = self.page.locator("#setEngineProfile button")
-        self.assertEqual(profiles.count(), 3, "the engine offers exactly three profiles")
+        self.assertEqual(profiles.count(), 4, "the engine offers exactly four profiles")
         names = [profiles.nth(i).inner_text().strip() for i in range(profiles.count())]
-        self.assertEqual(names, ["Lite", "Balanced", "Max"])
-        # CPU painting is planned for 0.4. Until it exists, offering the profile meant
-        # choosing something that turns every scene into a placeholder, so the row says
-        # so in words instead of pretending to be a switch.
-        self.assertEqual(self.page.locator('[data-engine-profile="cpu"]').count(), 0)
-        self.assertIn("0.4", self.page.locator("#engineCpuNote").inner_text())
+        self.assertEqual(names, ["Lite", "Balanced", "Max", "CPU"])
+        # CPU paints now (issue #81), and the row says what a still costs before anyone
+        # picks it: the size, and minutes, from /api/engine's estimate.
+        note = self.page.locator("#engineCpuNote")
+        self.page.wait_for_function(
+            "() => /min each/.test(document.querySelector('#engineCpuNote').textContent)")
+        self.assertIn("512x288", note.inner_text())
+        self.assertNotIn("0.4", note.inner_text())
         # The font list comes from a scan, and the control used to stay empty until
         # the request returned: a first-time reader saw a blank row where the font
         # belongs. It must name the saved font from the first frame.
@@ -380,6 +388,34 @@ class SmokeTests(unittest.TestCase):
         )
         # Leave the suite's data folder as it found it.
         httpx.post(f"{self.base}/api/settings", json={"polishFaces": False}, timeout=10)
+
+    def test_the_cpu_profile_locks_the_extra_passes(self) -> None:
+        # Issue #81: on the CPU every extra pass is another paint of minutes, so polish
+        # and face repair cannot be turned on and Manga quality has one size there.
+        if sys.platform == "darwin" and os.uname().machine == "arm64":
+            self.skipTest("Apple Silicon paints through mflux whatever the profile says")
+        before = httpx.get(f"{self.base}/api/settings", timeout=10).json()
+        httpx.post(f"{self.base}/api/engine/profile", json={"profile": "cpu"}, timeout=30)
+        try:
+            self.open_app()
+            self.open_settings()
+            self.page.wait_for_function(
+                "() => document.querySelector('#setPolish').disabled === true")
+            for switch in ("#setPolish", "#setPolishFaces"):
+                control = self.page.locator(switch)
+                self.assertTrue(control.is_disabled(), f"{switch} can still be turned on")
+                self.assertEqual("false", control.get_attribute("aria-checked"))
+            self.assertTrue(self.page.locator('#setFilmQuality button[data-film-quality="high"]')
+                            .is_disabled())
+            self.assertIn("Painting on the CPU", self.page.locator("#engineCpuNote").inner_text())
+            saved = httpx.get(f"{self.base}/api/settings", timeout=10).json()
+            self.assertFalse(saved["autoScenes"], "choosing CPU leaves Scenes painting ahead")
+        finally:
+            # Back to the suite's pinned profile, with the reading settings it had.
+            httpx.post(f"{self.base}/api/engine/profile", json={"profile": "balanced"}, timeout=30)
+            httpx.post(f"{self.base}/api/settings", timeout=10, json={
+                key: before[key] for key in ("autoScenes", "polishStills", "polishFaces",
+                                             "filmQuality") if key in before})
 
     def test_the_highlight_switch_flips_and_persists(self) -> None:
         httpx.put(f"{self.base}/api/settings", json={"highlightWords": True}, timeout=10)

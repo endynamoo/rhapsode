@@ -26,6 +26,10 @@ class FilmSceneIn(BaseModel):
     count: int = 10
 
 
+class FilmCancelIn(BaseModel):
+    doc: str
+
+
 class FilmRegenerateIn(BaseModel):
     doc: str
     chapter: int = 0
@@ -183,14 +187,30 @@ def film_prefetch(payload: FilmSceneIn) -> dict:
     document = _document(payload.doc)
     chapter = _chapter(document, payload.chapter)
     scenes = film.plan_chapter(document, chapter)
+    count = payload.count
+    if film.lean():
+        # Ten scenes ahead is seconds of GPU work and most of an hour on the CPU: paint
+        # the scene on screen and the next one, so the queue never outruns the reader.
+        count = max(1, min(int(count or 2), 2))
     queued = film.painter.retarget(
         document, chapter, scenes,
-        start=payload.index, count=payload.count,
+        start=payload.index, count=count,
     )
     return {
         "queued": queued,
         "progress": film.painter.status(document, chapter, scenes),
     }
+
+
+@router.post("/api/film/scene/cancel")
+def film_scene_cancel(payload: FilmCancelIn) -> dict:
+    """Cancel in Cinema: drop this book's queued scenes and stop the still in hand.
+
+    The still being painted stops within a block or two of the model, not at the end
+    of its step - on the CPU a step is a minute or more (issue #81).
+    """
+    result = film.painter.cancel(payload.doc)
+    return {**result, "activity": film.activity.snapshot()}
 
 
 @router.get("/api/film/progress")
@@ -265,4 +285,10 @@ def cancel_film(job_id: str) -> dict:
         job["cancelled"] = True
         if job.get("state") == "queued":
             job["state"] = "cancelled"
+        elif job.get("state") == "running" and job.get("phase") == "images":
+            # The job checks the flag between stills; a CPU still is minutes, so stop
+            # the one in hand too - but only if it is this job's book and chapter.
+            now = film.activity.snapshot()
+            if now.get("doc") == job.get("docId") and now.get("chapter") == job.get("chapter"):
+                imaging.cancel_paint()
     return {"ok": True}

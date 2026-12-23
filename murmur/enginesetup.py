@@ -95,8 +95,19 @@ def needed() -> bool:
     return (
         script_path() is not None
         and not installed()
-        and active.get("profile") not in {None, "", "cpu"}
+        and active.get("profile") not in {None, ""}
     )
+
+
+def on_cpu() -> bool:
+    """The active profile paints on the CPU (issue #81).
+
+    Setup is still offered there - Settings has the button - but the first-run card does
+    not push a 10 GB download whose stills take minutes each; that is the reader's call.
+    """
+    from . import profile as engine_profile
+
+    return engine_profile.paints_on_cpu(config.PROFILE)
 
 
 def command() -> list[str]:
@@ -104,7 +115,12 @@ def command() -> list[str]:
     if script is None:
         raise RuntimeError(no_script_reason())
     if script.suffix == ".ps1":
-        return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        args = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        if on_cpu():
+            # A machine with an unusable card (Intel graphics, a too-small GPU) is on the CPU
+            # profile by choice; detection would hunt for a GPU torch it cannot use.
+            args += ["-Profile", "cpu"]
+        return args
     return ["bash", str(script)]
 
 
@@ -130,6 +146,7 @@ def status() -> dict:
         "available": script_path() is not None,
         "installed": installed(),
         "needed": needed(),
+        "cpu": on_cpu(),
         "python": str(venv_python()),
         "profile": (config.PROFILE or {}).get("profile"),
         "textEncoder": {"ready": text_encoder_ready(), "bytes": text_encoder_bytes()},
@@ -208,7 +225,10 @@ def _adopt_profile() -> None:
     from . import profile as engine_profile
 
     try:
-        engine_profile.activate(config.HOME, engine_profile.recommend(engine_profile._detect_vram()))
+        # A CPU profile someone chose stays chosen: the setup installed for it.
+        name = ("cpu" if engine_profile.paints_on_cpu(config.PROFILE)
+                else engine_profile.recommend(engine_profile._detect_vram()))
+        engine_profile.activate(config.HOME, name)
     except Exception:  # noqa: BLE001 - the painter recommends again on its own
         pass
     # Face/pose detectors are small ONNX files the app itself can run (onnxruntime lives in
