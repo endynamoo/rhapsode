@@ -28,6 +28,15 @@ phrased for a user, not for a diff reader.
   queued scenes and stops the still in hand within moments, not at the end of its step;
   cancelling a chapter film stops its still the same way. (#81)
 
+### Removed
+
+- **OpenCV is no longer a dependency.** It was there for two calls: YuNet face detection
+  for the polish pass, and image resizing. Face detection now runs through onnxruntime like
+  the other two detectors, at each still's own size and with the same decoding OpenCV used,
+  and resizing is done in numpy the same way. The wheel was 162 MB installed (the 39 MB of
+  FFmpeg inside it was already stripped from builds); its licence notice is gone from
+  `licenses/` too. (#84)
+
 ### Security
 
 - **A web page import connects to the address it checked.** Importing a URL checked that the

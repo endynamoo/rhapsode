@@ -83,9 +83,12 @@ fi
 # ── bundle ──────────────────────────────────────────────────────────────
 .venv/bin/pyinstaller --noconfirm --clean packaging/Rhapsode.spec
 
-# OpenCV's videoio FFmpeg library is 39 MB that nothing calls (FaceDetectorYN, resize and a
-# log-level call are the only cv2 uses) and it is LGPL. Drop it from the bundle.
-find dist/Rhapsode.app -name 'opencv_videoio_ffmpeg*' -delete 2>/dev/null || true
+# OpenCV left the dependencies in issue #84; finding it here means the build venv still
+# has it, and the bundle would carry ~160 MB that nothing calls.
+if find dist/Rhapsode.app -type d -name cv2 | grep -q .; then
+  echo "the bundle contains cv2: build from a venv made from requirements.txt" >&2
+  exit 1
+fi
 chmod +x dist/Rhapsode.app/Contents/Frameworks/bin/murmur-translate 2>/dev/null || true
 chmod +x dist/Rhapsode.app/Contents/Frameworks/bin/murmur-prompts 2>/dev/null || true
 

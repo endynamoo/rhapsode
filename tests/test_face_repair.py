@@ -266,20 +266,21 @@ class RecordTest(unittest.TestCase):
 
 
 class DetectorGuardTest(unittest.TestCase):
-    def test_a_missing_opencv_is_reported_not_raised(self):
-        # A source install can have the detector wheels and no opencv. inspect()'s
-        # job is to say why, so the polish pass carries on with the global pass
-        # instead of aborting the still: a bare ImportError used to escape here.
+    def test_a_face_model_that_cannot_load_is_reported_not_raised(self):
+        # inspect()'s job is to say why, so the polish pass carries on with the global
+        # pass instead of aborting the still: a bare ImportError used to escape here
+        # when OpenCV was missing. Faces go through onnxruntime now (issue #84), and the
+        # same rule holds for a face model that cannot be prepared.
         import numpy as np
 
         from murmur import detectors
 
         blank = np.zeros((32, 32, 3), dtype=np.uint8)
-        with mock.patch.object(detectors, "_cv2",
-                               side_effect=detectors.DetectorUnavailable("opencv is not installed")):
+        with mock.patch.object(detectors, "_session",
+                               side_effect=detectors.DetectorUnavailable("yunet.onnx could not be prepared")):
             result = detectors.inspect(blank)
         self.assertEqual(result["faces"], [])
-        self.assertIn("opencv", result["error"] or "")
+        self.assertIn("yunet", result["error"] or "")
 
     def test_a_missing_onnxruntime_is_reported_not_raised(self):
         # The same class of failure one layer down: the person/pose models need

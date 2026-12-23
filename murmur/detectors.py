@@ -2,12 +2,16 @@
 
 Two detectors, both small and both permissively licensed:
 
-* **YuNet** (via OpenCV; the model is MIT, see `licences.YUNET`) for faces — precise boxes, ~10 ms.
+* **YuNet** (MIT, see `licences.YUNET`) for faces — precise boxes, ~10 ms.
 * **RTMDet** (Apache-2.0) for people — a box per person, which the anatomy
   check and the pose model both hang off.
 
 The models are fetched once into ``<data>/models/polish`` and cached. Detection
 is CPU work: the boxes cost milliseconds, the GPU is for painting.
+
+All three run through onnxruntime. YuNet used to go through OpenCV's FaceDetectorYN,
+the only reason the app carried OpenCV (issue #84): `_yunet_decode` is the same
+decoding, done here, and `resize_linear` stands in for `cv2.resize`.
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, download, licences
+from . import config, download, licences, onnxdims
 
 FACES_MODEL = "yunet.onnx"
 PERSON_MODEL = "rtmdet-n-person.onnx"
@@ -141,6 +145,12 @@ def _fetch(name: str) -> Path:
 
 
 def _session(name: str):
+    """One onnxruntime session per model, created on first use.
+
+    YuNet is loaded from bytes whose input dims were made symbolic (see `onnxdims`), so it
+    runs at each still's own size. The bytes come from the file `_fetch` just checked
+    against its pinned SHA-256; nothing on disk is changed.
+    """
     try:
         import onnxruntime as ort
     except Exception as exc:  # noqa: BLE001 - any import failure means unavailable
@@ -156,55 +166,31 @@ def _session(name: str):
     with _lock:
         if name in _sessions:
             return _sessions[name]
-        session = ort.InferenceSession(
-            str(model), providers=["CPUExecutionProvider"]
-        )
+        source = str(model)
+        if name == FACES_MODEL:
+            try:
+                source = onnxdims.symbolic_spatial_input(model.read_bytes())
+            except (OSError, onnxdims.OnnxFormatError) as exc:
+                raise DetectorUnavailable(f"{name} could not be prepared ({exc})") from exc
+        session = ort.InferenceSession(source, providers=["CPUExecutionProvider"])
         _sessions[name] = session
         return session
 
 
 def available() -> bool:
     try:
-        import cv2  # noqa: F401
         import onnxruntime  # noqa: F401
 
-        _quiet_cv2()
         return True
     except Exception:
         return False
-
-
-def _cv2():
-    """OpenCV, or a reason it cannot be used - never a bare ImportError.
-
-    `inspect()` reports what stopped it in `result["error"]`, which is what the
-    still's sidecar and Settings show. A raw ModuleNotFoundError escaping from
-    here would instead abort the whole polish pass on a source install that has
-    the detectors' wheels but not opencv.
-    """
-    try:
-        import cv2
-    except Exception as exc:  # noqa: BLE001 - any import failure means unavailable
-        raise DetectorUnavailable(f"opencv is not installed ({exc})") from exc
-    _quiet_cv2()
-    return cv2
-
-
-def _quiet_cv2() -> None:
-    """OpenCV logs a DNN-backend warning on every FaceDetectorYN; drop it."""
-    try:
-        import cv2
-
-        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
-    except Exception:
-        pass
 
 
 def _letterbox(array_bgr: np.ndarray, size: int) -> tuple[np.ndarray, float, tuple[int, int]]:
     height, width = array_bgr.shape[:2]
     scale = min(size / width, size / height)
     new = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
-    resized = cv2_resize(array_bgr, new)
+    resized = resize_linear(array_bgr, new)
     canvas = np.zeros((size, size, 3), dtype=np.float32)
     pad = ((size - new[0]) // 2, (size - new[1]) // 2)
     canvas[pad[1]:pad[1] + new[1], pad[0]:pad[0] + new[0]] = resized.astype(np.float32)
@@ -212,10 +198,103 @@ def _letterbox(array_bgr: np.ndarray, size: int) -> tuple[np.ndarray, float, tup
     return normalised.transpose(2, 0, 1)[None], scale, pad
 
 
-def cv2_resize(array: np.ndarray, size: tuple[int, int]) -> np.ndarray:
-    cv2 = _cv2()
+def _taps(source: int, target: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Where each output pixel samples the input along one axis, as cv2 INTER_LINEAR does:
+    pixel centres aligned (`(i + 0.5) * scale - 0.5`), no antialiasing, edges clamped."""
+    position = (np.arange(target, dtype=np.float64) + 0.5) * (source / target) - 0.5
+    low = np.floor(position)
+    weight = position - low
+    weight[low < 0] = 0.0
+    low = np.clip(low, 0, source - 1)
+    weight[low >= source - 1] = 0.0
+    low = low.astype(np.intp)
+    high = np.minimum(low + 1, source - 1)
+    return low, high, weight.astype(np.float32)
 
-    return cv2.resize(array, size, interpolation=cv2.INTER_LINEAR)
+
+def resize_linear(array: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """Bilinear resize to (width, height), sampling like `cv2.resize(..., INTER_LINEAR)`.
+
+    Pillow's bilinear widens its filter when shrinking (antialiasing), so its output, and
+    therefore the detectors' scores, would drift from what they were tuned on. Integer
+    input comes back rounded to its own dtype, as cv2 returns it.
+    """
+    width, height = int(size[0]), int(size[1])
+    src = np.asarray(array)
+    rows_low, rows_high, row_weight = _taps(src.shape[0], height)
+    cols_low, cols_high, col_weight = _taps(src.shape[1], width)
+    data = src.astype(np.float32)
+    shape = (-1, 1) + (1,) * (data.ndim - 2)
+    top = data[rows_low]
+    bottom = data[rows_high]
+    rows = top + (bottom - top) * row_weight.reshape(shape)
+    left = rows[:, cols_low]
+    right = rows[:, cols_high]
+    shape = (1, -1) + (1,) * (data.ndim - 2)
+    out = left + (right - left) * col_weight.reshape(shape)
+    if np.issubdtype(src.dtype, np.integer):
+        info = np.iinfo(src.dtype)
+        return np.clip(np.rint(out), info.min, info.max).astype(src.dtype)
+    return out.astype(src.dtype, copy=False)
+
+
+#: YuNet's three output scales, and the multiple its input must be padded to.
+_YUNET_STRIDES = (8, 16, 32)
+_YUNET_DIVISOR = 32
+
+
+def _yunet_decode(outputs: list[np.ndarray], pad_w: int, pad_h: int,
+                  threshold: float) -> list[tuple[float, float, float, float, float]]:
+    """Faces as (x, y, w, h, score) before NMS - OpenCV's FaceDetectorYN::postProcess.
+
+    For each stride the outputs are cls, obj, bbox and kps over a grid of
+    (pad_h / stride) x (pad_w / stride) cells. Score is sqrt(cls * obj), each clamped to
+    [0, 1]; the box centre is (cell + offset) * stride and its size exp(raw) * stride.
+    """
+    count = len(_YUNET_STRIDES)
+    found = []
+    for level, stride in enumerate(_YUNET_STRIDES):
+        cols, rows = pad_w // stride, pad_h // stride
+        cls = np.clip(outputs[level].reshape(-1), 0.0, 1.0)
+        obj = np.clip(outputs[level + count].reshape(-1), 0.0, 1.0)
+        bbox = outputs[level + 2 * count].reshape(-1, 4)
+        if rows * cols != cls.size:
+            raise DetectorUnavailable(
+                f"YuNet answered {cls.size} cells at stride {stride}, expected {rows * cols}")
+        score = np.sqrt(cls * obj)
+        keep = np.nonzero(score >= threshold)[0]
+        if not keep.size:
+            continue
+        r, c = np.divmod(keep, cols)
+        cx = (c + bbox[keep, 0]) * stride
+        cy = (r + bbox[keep, 1]) * stride
+        w = np.exp(bbox[keep, 2]) * stride
+        h = np.exp(bbox[keep, 3]) * stride
+        for x0, y0, ww, hh, sc in zip(cx - w / 2, cy - h / 2, w, h, score[keep]):
+            found.append((float(x0), float(y0), float(ww), float(hh), float(sc)))
+    return found
+
+
+def _nms(faces: list[tuple[float, float, float, float, float]], threshold: float,
+         top_k: int) -> list[tuple[float, float, float, float, float]]:
+    """cv::dnn::NMSBoxes over integer rects, as FaceDetectorYN calls it: best score
+    first, a box is dropped when it overlaps a kept one by more than `threshold`."""
+    order = sorted(range(len(faces)), key=lambda i: -faces[i][4])[:top_k]
+    rects = [tuple(int(v) for v in faces[i][:4]) for i in range(len(faces))]
+    kept: list[int] = []
+    for i in order:
+        x, y, w, h = rects[i]
+        for j in kept:
+            kx, ky, kw, kh = rects[j]
+            ix = max(0, min(x + w, kx + kw) - max(x, kx))
+            iy = max(0, min(y + h, ky + kh) - max(y, ky))
+            inter = ix * iy
+            union = w * h + kw * kh - inter
+            if union > 0 and inter / union > threshold:
+                break
+        else:
+            kept.append(i)
+    return [faces[i] for i in kept]
 
 
 def _iou(a, b) -> float:
@@ -227,20 +306,20 @@ def _iou(a, b) -> float:
 
 
 def faces(image_bgr: np.ndarray, threshold: float = 0.6) -> list[tuple[float, float, float, float]]:
-    """Face boxes in pixel coordinates."""
-    cv2 = _cv2()
+    """Face boxes in pixel coordinates, best first.
 
-    session_path = _fetch(FACES_MODEL)
+    The still goes in at its own size, padded right and bottom to a multiple of 32 -
+    exactly what FaceDetectorYN fed the same model - as BGR floats with no scaling.
+    """
+    session = _session(FACES_MODEL)
     height, width = image_bgr.shape[:2]
-    detector = cv2.FaceDetectorYN_create(str(session_path), "", (width, height), threshold, 0.3, 5000)
-    _count, found = detector.detect(image_bgr)
-    if found is None:
-        return []
-    boxes = []
-    for face in found:
-        x, y, w, h = (float(v) for v in face[:4])
-        boxes.append((x, y, x + w, y + h))
-    return boxes
+    pad_w = ((width - 1) // _YUNET_DIVISOR + 1) * _YUNET_DIVISOR
+    pad_h = ((height - 1) // _YUNET_DIVISOR + 1) * _YUNET_DIVISOR
+    canvas = np.zeros((pad_h, pad_w, 3), dtype=np.float32)
+    canvas[:height, :width] = image_bgr[:, :, :3]
+    outputs = session.run(None, {session.get_inputs()[0].name: canvas.transpose(2, 0, 1)[None]})
+    found = _nms(_yunet_decode(outputs, pad_w, pad_h, threshold), 0.3, 5000)
+    return [(x, y, x + w, y + h) for x, y, w, h, _score in found]
 
 
 def people(image_bgr: np.ndarray, threshold: float = 0.35) -> list[tuple[float, float, float, float]]:
@@ -281,8 +360,6 @@ def pose(image_bgr: np.ndarray, box: tuple[float, float, float, float]) -> list[
     Per-bin probability is meaningless (a good pose still scores ~0.004 because
     the mass is spread over hundreds of bins), so the geometry is what counts.
     """
-    cv2 = _cv2()
-
     session = _session(POSE_MODEL)
     x1, y1, x2, y2 = box
     height, width = image_bgr.shape[:2]
@@ -293,7 +370,7 @@ def pose(image_bgr: np.ndarray, box: tuple[float, float, float, float]) -> list[
 
     crop = image_bgr[int(y1):int(y2), int(x1):int(x2)]
     rgb = crop[:, :, ::-1]
-    resized = cv2.resize(rgb, (192, 256), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    resized = resize_linear(rgb, (192, 256)).astype(np.float32)
     tensor = ((resized - _POSE_MEAN) / _POSE_STD).transpose(2, 0, 1)[None]
     simcc_x, simcc_y = session.run(None, {"input": tensor})
 

@@ -201,15 +201,12 @@ numpy==2.5.5
     #   -r requirements.txt
     #   kokoro-onnx
     #   onnxruntime
-    #   opencv-contrib-python-headless
     #   pyopenjtalk
     #   soundfile
 onnxruntime==1.23.2
     # via
     #   -r requirements.txt
     #   kokoro-onnx
-opencv-contrib-python-headless==5.1.0.95
-    # via -r requirements.txt
 opentelemetry-api==1.46.2
     # via
     #   anthropic

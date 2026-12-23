@@ -77,8 +77,13 @@ class BundleTests(unittest.TestCase):
     def test_trafilatura_dependencies_are_collected(self) -> None:
         # trafilatura imports these as separate distributions; missing them makes
         # every HTML and URL import a 500 in the installed app.
-        for module in ("justext", "htmldate", "courlan", "charset_normalizer", "lxml", "cv2"):
+        for module in ("justext", "htmldate", "courlan", "charset_normalizer", "lxml"):
             self.assertIn(f'"{module}"', self.text, f"{module} is not collected")
+
+    def test_opencv_is_not_collected(self) -> None:
+        # Issue #84: face detection runs through onnxruntime; collecting cv2 would put
+        # ~160 MB that nothing imports back into the bundle.
+        self.assertNotIn('"cv2"', self.text)
 
     def test_ocr_and_stills_hooks_are_present(self) -> None:
         self.assertIn('"winsdk"', self.text, "Windows OCR needs winsdk collected")
