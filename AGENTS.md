@@ -13,8 +13,8 @@ Repository root = the directory containing this file.
 | Platform | Read / TTS / highlight | Chapter films | Native app bundle | Path to use |
 | --- | --- | --- | --- | --- |
 | macOS 13+, Apple Silicon | supported | supported (MPS + MLX) | supported (`.app` + DMG) | Section A |
-| macOS Intel | supported | placeholder (CPU painting planned for 0.4) | supported (`.app` + DMG) | Section A |
-| Windows 10/11 x64 | **preview** (installer or source) | FLUX.2 [klein] via diffusers (CUDA or ROCm); placeholder without one | **preview** (Inno Setup installer) | Section B |
+| macOS Intel | supported | on the CPU, 512x288, if the stills interpreter is built by hand | supported (`.app` + DMG) | Section A |
+| Windows 10/11 x64 | **preview** (installer or source) | FLUX.2 [klein] via diffusers (CUDA or ROCm); on the CPU without one | **preview** (Inno Setup installer) | Section B |
 | Linux x64 | **preview** (source install) | NVIDIA CUDA / AMD ROCm / placeholder | **not yet** | Section C |
 
 Rules:
@@ -28,7 +28,7 @@ Rules:
   PyInstaller settings). Do not run it on Windows or Linux.
 - Windows and Linux source installs remain supported; on Windows the installer
   is the shorter path. Reading, highlighting, audio export, and the UI must
-  work; films fall back to the placeholder until a GPU backend is configured.
+  work; films fall back to the placeholder until a stills engine is set up (GPU or CPU).
 - `packaging/Rhapsode-win.spec` (Windows PyInstaller build): from the repo root
   with `.venv` on PATH run `.venv\Scripts\pyinstaller.exe --noconfirm packaging\Rhapsode-win.spec`
   → `dist\Rhapsode\Rhapsode.exe` (one-folder). Then robocopy `web` into
@@ -172,8 +172,9 @@ curl -s http://127.0.0.1:8765/api/network
 ### A4. GPU notes
 
 - Apple Silicon: FLUX.2 [klein] through mflux/MLX. Nothing extra to install.
-- Intel Mac: no GPU backend, so stills are placeholders. CPU painting is planned for
-  0.4 (issue #81) - it is not a supported option today.
+- Intel Mac: no GPU backend. The `cpu` profile paints 512x288 stills once a stills
+  interpreter exists (`image-venv` with the CPU torch wheel, diffusers and gguf, built by
+  hand - docs/STILLS.md, "Painting on the CPU"); without one, stills are placeholders.
 
 ---
 
@@ -268,11 +269,12 @@ Current preview status:
   - DirectML (`torch-directml`, `onnxruntime-directml`) is **planned**, not
     wired in. Without a ROCm torch, treat AMD as CPU-only preview.
 - **Intel**
-  - OpenVINO/DirectML is **planned**. Treat as placeholder preview.
-- CPU film generation is **not supported**. The painter's own gate
-  (`MURMUR_ALLOW_CPU_FILM=1`) exists for hand-runs and is not wired to the app's
-  timeouts or engine profile, so a machine with no GPU gets placeholder stills.
-  CPU painting is planned for 0.4 (issue #81). Do not promise it to a user.
+  - OpenVINO/DirectML is **planned**. Until then, use the CPU profile.
+- **No usable GPU (or Intel graphics):** choose Settings → Stills engine → CPU, then
+  Set up. `scripts\setup_engine.ps1 -Profile cpu` installs the CPU torch wheel and the
+  pinned weights (~11 GB). Stills are 512x288 and take minutes each (about 3 on four
+  fast cores); it needs ~13.4 GiB of free RAM. Say "minutes per still", never "real time".
+  `MURMUR_ALLOW_CPU_FILM=1` remains the hand-run switch for other profiles.
 
 ### B5. Verify
 
@@ -400,7 +402,7 @@ still loading.
 | No desktop window on Linux | WebKitGTK missing | install `libwebkit2gtk-4.1-0` or use browser mode |
 | No desktop window on Windows | WebView2 missing | install the Evergreen runtime |
 | `Could not render that page` | PDF source missing | re-upload the document |
-| Films stuck on placeholder | no supported image backend | install film requirements; a machine with no GPU gets placeholders (CPU painting is planned for 0.4) |
+| Films stuck on placeholder | no supported image backend | set up the stills engine (Settings → Stills engine); a machine with no GPU uses the CPU profile, which still needs the engine installed |
 | `ONNX_PROVIDER ... not available` | provider mismatch | unset `MURMUR_TTS_PROVIDER` or install the matching onnxruntime build |
 | CUDA out of memory | model too large for VRAM | use Fast quality, close other GPU apps, or set `MURMUR_FLUX_OFFLOAD=1` |
 | `Permission denied` writing data | sandboxed install | set `MURMUR_HOME` to a writable directory |

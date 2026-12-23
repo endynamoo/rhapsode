@@ -44,10 +44,16 @@ class PlanTests(unittest.TestCase):
             plan = self._plan(environ={"MURMUR_FLUX_TEXT_DEVICE": "cpu"})
         self.assertEqual("cpu", plan["text_device"])
 
-    def test_cpu_profile_refuses_to_load_anything(self) -> None:
-        with self.assertRaises(SystemExit) as caught:
-            self._plan(environ={"MURMUR_FLUX_PRECISION": "cpu"})
-        self.assertIn("placeholder", str(caught.exception))
+    def test_the_cpu_profile_plans_a_cpu_paint(self) -> None:
+        # It used to refuse ("stills fall back to the placeholder"); issue #81 made it
+        # paint. The details of the CPU plan are in test_cpu_stills.
+        with mock.patch.object(fluxgen, "_vram", return_value=(16000.0, 16304.0)), \
+             mock.patch.object(fluxgen, "_ram", return_value=(20000.0, 32000.0)), \
+             mock.patch.object(fluxgen, "_gguf_path", return_value=__file__), \
+             mock.patch.dict("os.environ", {"MURMUR_FLUX_PRECISION": "cpu"}, clear=False):
+            plan = fluxgen._plan(object(), "cpu")
+        self.assertEqual("cpu", plan["device"])
+        self.assertEqual("bfloat16", plan["dtype"])
 
 
 if __name__ == "__main__":

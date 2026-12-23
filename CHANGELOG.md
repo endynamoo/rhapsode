@@ -10,6 +10,24 @@ phrased for a user, not for a diff reader.
 
 ## [Unreleased]
 
+### Added
+
+- **Stills paint on the CPU.** A machine with no usable graphics card used to get
+  placeholder cards in Cinema. The CPU profile (Settings → Stills engine → CPU, chosen
+  automatically when there is no GPU) now paints real FLUX.2 [klein] stills there, at
+  512x288 in two steps: about three minutes each on four fast cores, with about
+  13.4 GiB of free memory needed while the model is loaded. Settings says what a still costs
+  before the first one starts, then this machine's own time once it has painted one. On this
+  profile each scene is painted once (no character reference, repaint, polish or face
+  repair), Scenes ahead is turned off, and the painter runs below normal priority so the
+  narration does not stutter. Set up from Settings installs the CPU build of torch and the
+  same pinned weights as the GPU profiles. (#81)
+- **Cinema shows what the painter is doing, and can cancel it.** While a still paints,
+  Cinema says whether it is reading the prompt, on step 1 or 2, or finishing, with the time
+  spent, and the bar fills by step instead of sliding. A Cancel button drops the book's
+  queued scenes and stops the still in hand within moments, not at the end of its step;
+  cancelling a chapter film stops its still the same way. (#81)
+
 ### Security
 
 - **A web page import connects to the address it checked.** Importing a URL checked that the
@@ -30,6 +48,13 @@ phrased for a user, not for a diff reader.
 
 ### Fixed
 
+- **Settings shows how long the last still took.** The line was read from a record nothing
+  ever wrote, so it never appeared.
+- **`python murmur/fluxgen.py` runs.** Run as a script, it found `murmur/profile.py` in place
+  of Python's own `profile` module and torch failed to import. The app always ran it the
+  other way, so only a hand-run ever hit this.
+- **`scripts\setup_engine.ps1 -DryRun` changes nothing.** It still wrote the marker that
+  makes Settings say the stills engine is installed, even though a dry run fetches nothing.
 - **Every download now brings its licence, and the app links it:** the voice, the search
   model, the three stills detectors and the translation engine each save their full licence
   text beside the files, pinned by revision and checksum like the weights, and every download

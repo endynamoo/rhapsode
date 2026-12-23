@@ -266,7 +266,7 @@ RX 9070 XT, 1080p High takes about two minutes per still including model load, a
 | 24 GB+ | `max` | bf16 transformer and text encoder | ~16 GB |
 | **12–22 GB** | **`balanced`** | q4 transformer, text encoder on the GPU | ~13 GB |
 | **6–10 GB (5060/4060/9060)** | **`lite`** | q4 transformer, text encoder on the CPU | **~5 GB** |
-| no usable GPU | `cpu` | placeholder painter, reader unaffected | — |
+| no usable GPU | `cpu` | q4 transformer and everything else on the CPU, 512x288 stills | none (~12 GB of RAM) |
 
 The profile is a file, not a heuristic baked into the code:
 `%LOCALAPPDATA%\Rhapsode\engine.json`, written by `scripts\setup.ps1` from the card
@@ -293,6 +293,55 @@ costs seconds, once per prompt.
 touch. Without it, a 15.5 GiB bf16 load on a 16 GB card leaves ~1 GB for Windows
 and the remote-desktop encoder, and the whole session stalls — which is exactly
 what happened here before the guard existed.
+
+## Painting on the CPU
+
+The `cpu` profile paints real stills on a machine with no usable graphics card (issue
+[#81](https://github.com/endynamoo/rhapsode/issues/81)). It is the same FLUX.2 [klein]
+model at a size that finishes in minutes: 512x288, two steps. Measured through the app's
+own resident painter on four cores of a Ryzen 7 7800X3D at Idle priority, the q4
+transformer in bf16, GPU hidden:
+
+| Stage | Time |
+|---|---|
+| painter start (imports, weight check, load; once per session) | ~49 s |
+| reading the prompt (Qwen3 text encoder) | ~30 s |
+| each of the two steps | ~67 s |
+| decode | ~4 s |
+| **one still** | **171 s and 164 s (two stills): about 3 minutes** |
+
+Peak memory was 11.9 GiB, so the painter refuses to load with less than 13.4 GiB free
+(the peak plus 1.5 GiB for the reader). Without the q4 file it loads the bf16 transformer,
+which peaked at 15.8 GiB and was no faster in a side-by-side run. 640x360 took ~120 s a step, which is why the
+CPU size is 512x288. Slower processors take longer; how much longer depends more on
+bf16 support (AVX-512 or AMX) than on the core count, so Settings quotes this
+measurement until the machine has painted one still of its own, then quotes that
+(`cpu-still.json` in the data folder).
+
+Why bf16 and not float32: float32 doubles the memory (~16 GB for the transformer and
+encoder alone), and on a torch built without MKL a float32 Linear ran at 23 GFLOP/s
+against 822 for bf16 on the same cores.
+
+What the profile changes:
+
+- **Settings → Stills engine → CPU** chooses it. A machine with no GPU is put on it
+  automatically, and it survives a restart on a machine that does have a card.
+- **One size.** Manga quality is ignored: High's 1080p would take most of an hour.
+- **One paint per scene.** No character reference first, no repaint when a gutter shows
+  (it is cropped instead), no lettering inpaint, and the polish pass and face repair
+  cannot be turned on. Each of those is another paint of several minutes.
+- **Scenes ahead off.** Choosing the profile turns Auto Generate → Scenes off; if it is
+  turned back on, at most two scenes are queued.
+- **Progress and Cancel.** The painter reports reading the prompt, each step and the
+  decode; Cinema shows them with the time spent, and **Cancel** stops the still within a
+  block or two of the model rather than at the end of its step.
+- **Priority.** The painter drops itself to below-normal priority on the CPU so the
+  narration, which also runs on the CPU, does not stutter.
+- **Setup.** `scripts\setup_engine.ps1 -Profile cpu` (or Settings → Set up on the CPU
+  profile) installs the CPU build of torch and the same pinned weights as the GPU
+  profiles, about 11 GB. The first-run card does not offer it: that download is the
+  reader's call. Linux and Intel Macs build the stills interpreter by hand, as for a GPU
+  (see "Install the stills engine once"), with the CPU wheel of torch.
 
 ## Murmur engine sidecar
 

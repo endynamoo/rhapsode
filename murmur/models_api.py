@@ -150,6 +150,8 @@ def _engine_state() -> dict:
             key: active.get(key)
             for key in ("precision", "text_device", "reserve_mib", "quality", "polish")
         },
+        "cpu": engine_profile.paints_on_cpu(active),
+        "cpuEstimate": imaging.cpu_estimate(),
         "profiles": [
             {
                 "name": name,
@@ -176,18 +178,13 @@ def read_engine() -> dict:
 def setup_engine() -> dict:
     """Install the stills engine now, from inside the app.
 
-    Runs the same script the installer's optional task runs: torch for this card's vendor,
-    diffusers, the q4 transformer, the text encoder, then the profile. Only started when
-    someone asked (the first-run card or Settings), and never on a machine with no GPU
-    profile - a placeholder is the correct answer there, not a 16 GB download.
+    Runs the same script the installer's optional task runs: torch for this card's vendor
+    (the CPU build on the CPU profile), diffusers, the q4 transformer, the text encoder,
+    then the profile. Only started when someone asked: the first-run card or Settings.
     """
     active = config.PROFILE or {}
-    if active.get("profile") in {None, "", "cpu"}:
-        raise HTTPException(
-            status_code=400,
-            detail="This machine has no usable GPU for stills; the placeholder painter is "
-                   "what Cinema uses here (CPU painting is planned for 0.4).",
-        )
+    if active.get("profile") in {None, ""}:
+        raise HTTPException(status_code=400, detail="No engine profile is active yet.")
     return enginesetup.start()
 
 

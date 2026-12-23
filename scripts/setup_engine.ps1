@@ -8,7 +8,8 @@
 #   .\scripts\setup_engine.ps1 -DryRun         # say what it would do
 #
 # GPU support comes from the torch wheel: NVIDIA wants a cu### build, AMD a ROCm
-# build. -TorchIndex overrides the default for either.
+# build. -TorchIndex overrides the default for either. -Profile cpu (or a machine with
+# no graphics card at all) installs the CPU wheel and paints small stills on the CPU.
 param(
     [ValidateSet('auto', 'lite', 'balanced', 'max', 'cpu')]
     [string]$Profile = 'auto',
@@ -44,6 +45,9 @@ if ($gpuName -match 'NVIDIA|GeForce|Quadro|RTX|Tesla') { $vendor = 'nvidia' }
 elseif ($gpuName -match 'AMD|Radeon|ATI') { $vendor = 'amd' }
 elseif ($gpuName -match 'Intel|Arc ') { $vendor = 'intel' }
 Say "gpu: $gpuName ($vendor)"
+# The CPU profile paints on the CPU on purpose (issue #81): it needs torch, not a card.
+$cpuEngine = ($Profile -eq 'cpu') -or ($Profile -eq 'auto' -and $vendor -eq 'cpu')
+if ($cpuEngine) { Say "engine: CPU painting (small stills, a few minutes each)" }
 
 # ---- an existing GPU torch is worth more than any download --------------------
 function Find-GpuTorch {
@@ -148,7 +152,19 @@ if (-not $DryRun -and (Test-Path $python)) {
 
     # torch: only worth downloading when the venv cannot see the card
     $visible = & $python -c "import torch;print(torch.cuda.is_available())" 2>$null
-    if ($visible -ne 'True') {
+    $hasTorch = & $python -c "import torch;print('yes')" 2>$null
+    if ($cpuEngine) {
+        # Any torch paints on the CPU, a GPU build included; only a missing one is fetched.
+        if ($hasTorch -ne 'yes') {
+            $index = if ($TorchIndex) { $TorchIndex } else { 'https://download.pytorch.org/whl/cpu' }
+            Say "installing the CPU build of torch from $index"
+            $torchOutput = & $python -m pip install --quiet torch --index-url $index 2>&1
+            if ($LASTEXITCODE) {
+                foreach ($line in ($torchOutput | Select-Object -Last 3)) { Say "$line" }
+                Fail "torch did not install"
+            }
+        }
+    } elseif ($visible -ne 'True') {
         $index = $TorchIndex
         if (-not $index) {
             if ($vendor -eq 'nvidia') { $index = 'https://download.pytorch.org/whl/cu126' }
@@ -170,7 +186,7 @@ if (-not $DryRun -and (Test-Path $python)) {
     # a venv built from a trampoline interpreter sees the base Python, not the
     # ROCm torch layered above it: point it at the real site-packages
     $visible = & $python -c "import torch;print(torch.cuda.is_available())" 2>$null
-    if ($visible -ne 'True') {
+    if ($visible -ne 'True' -and -not $cpuEngine) {
         $base = Find-GpuTorch
         if ($base) {
             $site = & $base -c "import torch, os; print(os.path.dirname(os.path.dirname(torch.__file__)))" 2>$null
@@ -186,10 +202,17 @@ if (-not $DryRun -and (Test-Path $python)) {
 # ---- proof it can actually paint -----------------------------------------------
 # A venv, a CPU torch and 2.4 GB of weights look like success and paint nothing. Check the
 # card before spending the download, and leave a marker the app reads as "ready".
-if (Test-Path $python) {
+if ((Test-Path $python) -and $cpuEngine) {
+    # On the CPU the proof is that torch imports and runs a bf16 matmul, which is what
+    # every step of a CPU paint is made of.
+    $torchVersion = & $python -c "import torch; a = torch.ones(8, 8, dtype=torch.bfloat16); (a @ a).sum().item(); print(torch.__version__)" 2>$null
+    if (-not $torchVersion) { Fail "torch is installed but cannot run on this CPU" }
+    Say "torch runs on the CPU: $torchVersion"
+} elseif (Test-Path $python) {
     $visible = & $python -c "import torch;print(torch.cuda.is_available())" 2>$null
     if ($visible -ne 'True') {
         Say "torch cannot see the graphics card, so Cinema would only show placeholders"
+        Say "to paint small stills on the CPU instead, choose CPU in Settings > Stills engine"
         if ($vendor -eq 'amd') {
             Say "AMD on Windows needs a ROCm build of torch; the public ROCm index has no Windows wheel"
             Say "set MURMUR_TORCH_PYTHON to an interpreter that has one, or see docs\STILLS.md"
@@ -268,8 +291,11 @@ for name in (detectors.FACES_MODEL, detectors.PERSON_MODEL, detectors.POSE_MODEL
 
 # ---- the marker the app reads as ready ----------------------------------------
 # Written last, after the weights: a marker written before a download that failed made the
-# card say "Installed" with no transformer on disk (seen 2026-11-25).
-if ((Test-Path $python) -and $torchVersion) {
+# card say "Installed" with no transformer on disk (seen 2026-11-25). Never on -DryRun: a dry
+# run fetches no weights, so a marker from it would claim an install that did not happen.
+if ($DryRun) {
+    Say "would write the ready marker"
+} elseif ((Test-Path $python) -and $torchVersion) {
     $marker = "{ ""ready"": true, ""torch"": ""$torchVersion"", ""when"": ""$(Get-Date -Format s)"" }"
     Set-Content -Path (Join-Path $venv 'rhapsode-ready.json') -Value $marker -Encoding ASCII
 }
@@ -287,7 +313,9 @@ if (-not (Test-Path $venvPy)) { Fail "no interpreter to write the profile with" 
 # activates the profile itself when the setup reports success.
 $hasMurmur = & $venvPy -c "import murmur; print('yes')" 2>$null
 if ($hasMurmur -eq 'yes') {
-    if ($Profile -eq 'auto') {
+    if ($Profile -eq 'auto' -and $cpuEngine) {
+        $Profile = 'cpu'
+    } elseif ($Profile -eq 'auto') {
         $vram = & $venvPy -c "from murmur import profile; print(profile._detect_vram() or 0)" 2>$null
         $Profile = & $venvPy -c "from murmur import profile; print(profile.recommend(float('$vram')))" 2>$null
         $Profile = ($Profile | Select-Object -Last 1).Trim()

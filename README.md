@@ -327,13 +327,14 @@ model and the API surface are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Platform | Read, voice, highlight | Stills and chapter films | Package |
 |---|---|---|---|
 | macOS 13+ (Apple Silicon) | supported | supported (MPS + MLX) | `.app` + DMG (ad-hoc signed, not notarized) |
-| macOS Intel | supported | placeholder (CPU painting planned for 0.4) | `.app` + DMG (ad-hoc signed, not notarized) |
-| Windows 10/11 x64 | preview, installer or source | NVIDIA CUDA or AMD ROCm; placeholder without one | Inno Setup installer (preview) |
-| Linux x64 | preview, source install | NVIDIA CUDA or AMD ROCm; placeholder without one | not yet |
+| macOS Intel | supported | on the CPU, 512x288 (stills engine built by hand) | `.app` + DMG (ad-hoc signed, not notarized) |
+| Windows 10/11 x64 | preview, installer or source | NVIDIA CUDA or AMD ROCm; on the CPU without one | Inno Setup installer (preview) |
+| Linux x64 | preview, source install | NVIDIA CUDA or AMD ROCm; on the CPU without one | not yet |
 
 AMD ROCm runs the stills engine through diffusers and was measured on an RX 9070 XT. AMD
-DirectML and Intel OpenVINO are planned. CPU painting is issue
-[#81](https://github.com/endynamoo/rhapsode/issues/81), planned for 0.4. Details:
+DirectML and Intel OpenVINO are planned. Without a usable GPU the CPU profile paints small
+512x288 stills, about three minutes each on four fast cores
+([docs/STILLS.md](docs/STILLS.md#painting-on-the-cpu)). Details:
 [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## How it is built
@@ -431,10 +432,10 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 ### Unreleased
 
-**Security**
+**Added**
 
-- **A web page import connects to the address it checked.** Importing a URL checked that the host resolved to a public address, then let the HTTP client look the name up again to connect, so a host that answered a public address first and this computer's own address second (DNS rebinding) could reach the app's own API. The import now connects to the address it checked, at every redirect, and sends the name only as the Host header and the TLS server name, so the certificate is still checked against the name. (#169)
-- **The stills engine's FLUX.2 weights are pinned and checked like every other download.** The setup and the painter fetched them from Hugging Face with no revision and no checksum, so they took whatever the repositories held that day. Each repository is now pinned to a fixed commit, and every file the engine loads (the q4 transformer, the text encoder, the VAE, the tokenizer and, on a Mac, the mflux build) is checked against its SHA-256 before it is used; a file that does not match is refused and the setup stops. Each file is hashed once, so a later start only checks it has not changed. Weights already on disk from an earlier setup are checked, not downloaded again, when they are the same files. A Mac whose stills engine predates this change needs `scripts/setup_flux.sh` run once more.
+- **Stills paint on the CPU.** A machine with no usable graphics card used to get placeholder cards in Cinema. The CPU profile (Settings → Stills engine → CPU, chosen automatically when there is no GPU) now paints real FLUX.2 [klein] stills there, at 512x288 in two steps: about three minutes each on four fast cores, with about 13.4 GiB of free memory needed while the model is loaded. Settings says what a still costs before the first one starts, then this machine's own time once it has painted one. On this profile each scene is painted once (no character reference, repaint, polish or face repair), Scenes ahead is turned off, and the painter runs below normal priority so the narration does not stutter. Set up from Settings installs the CPU build of torch and the same pinned weights as the GPU profiles. (#81)
+- **Cinema shows what the painter is doing, and can cancel it.** While a still paints, Cinema says whether it is reading the prompt, on step 1 or 2, or finishing, with the time spent, and the bar fills by step instead of sliding. A Cancel button drops the book's queued scenes and stops the still in hand within moments, not at the end of its step; cancelling a chapter film stops its still the same way. (#81)
 
 ### 0.4.0-beta - 2026-12-22
 
@@ -448,6 +449,6 @@ Newest first. The full history is in [CHANGELOG.md](CHANGELOG.md); this block is
 
 - **ffmpeg can be installed from Settings.** Without it MP3 export fell back to WAV and chapter films could not be cut, and the error told every platform to use Homebrew. Settings → ffmpeg fetches the pinned gyan.dev release build (9.1, 113 MB, sha256 checked) into the data directory; `config.find_tool` prefers that copy over PATH. That build is **GPL-3.0**, so `licenses/NOTICE.txt`, `licenses/SOURCES.md` (source commit and written offer) and `THIRD_PARTY.md` name it, and the archive's own LICENSE is kept beside the binary. Nothing GPL is added to the installer: the reader asks for the download.
 
-*...and 231 more entries in [CHANGELOG.md](CHANGELOG.md).*
+*...and 236 more entries in [CHANGELOG.md](CHANGELOG.md).*
 
 <!-- CHANGELOG:END -->

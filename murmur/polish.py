@@ -98,7 +98,18 @@ def backup(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".pre-polish.png")
 
 
+def _on_cpu() -> bool:
+    """The CPU profile is active (issue #81). Read from the profile, not from imaging:
+    the painter is a seam tests replace, the profile is not."""
+    from . import profile
+
+    return profile.paints_on_cpu(config.PROFILE)
+
+
 def enabled() -> bool:
+    if _on_cpu():
+        # A redraw of every still doubles a CPU paint, minutes each (issue #81).
+        return False
     try:
         return bool(store.get_settings().get("polishStills", True))
     except Exception:
@@ -113,6 +124,10 @@ def faces_enabled() -> bool:
     soft face it was meant to fix - the hand repair already taught that lesson.
     `MURMUR_POLISH_FACES=1` forces it on (and `=0` forces it off) for testing.
     """
+    if _on_cpu():
+        # Each face is another paint; on the CPU that is minutes per face (issue #81).
+        # Ahead of the env override on purpose: no test switch should do that to a CPU.
+        return False
     force = os.environ.get("MURMUR_POLISH_FACES", "").strip()
     if force in ("0", "1"):
         return force == "1"
@@ -302,7 +317,7 @@ def _repair_faces(path: Path, info: dict, width: int, height: int, seed: int) ->
         }
         try:
             started_face = time.time()
-            imaging.paint_job(job, timeout=900)
+            imaging.paint_job(job)
             if not painted.exists() or painted.stat().st_size < imaging.MIN_STILL_BYTES:
                 raise RuntimeError("the face repair produced no usable image")
 
@@ -401,7 +416,7 @@ def _repair_hands(path: Path, info: dict, width: int, height: int, seed: int) ->
     }
     started = time.time()
     try:
-        imaging.paint_job(job, timeout=900)
+        imaging.paint_job(job)
         if not painted.exists() or painted.stat().st_size < imaging.MIN_STILL_BYTES:
             raise RuntimeError("the hand repair produced no usable image")
         _blend_in(path, painted, mask)
@@ -500,7 +515,7 @@ def apply(path: Path, prompt: str = "", force: bool = False) -> dict:
     }
     started = time.time()
     try:
-        imaging.paint_job(job, timeout=900)
+        imaging.paint_job(job)
     except Exception as exc:  # noqa: BLE001 - reported, never raised
         _write_record(path, {"version": POLISH_VERSION, "action": "failed",
                              "error": str(exc), "output_hash": digest})

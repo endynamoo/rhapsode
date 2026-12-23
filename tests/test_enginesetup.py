@@ -1,8 +1,8 @@
 """The stills engine setup: when it is offered, and what it reports.
 
 Nothing here runs the real script - it builds an interpreter and downloads several GB.
-These tests are about the decision (a GPU machine without a venv is offered one; a CPU
-machine is not) and about the refusal that leaves a reader with a sentence instead of a
+These tests are about the decision (a machine without a venv is offered one, a CPU machine
+quietly) and about the refusal that leaves a reader with a sentence instead of a
 silent nothing.
 """
 from __future__ import annotations
@@ -18,11 +18,17 @@ class StatusTests(unittest.TestCase):
     def setUp(self) -> None:
         enginesetup._state.update(running=False, done=False, error=None, lines=[])
 
-    def test_a_machine_with_no_gpu_does_not_need_it(self) -> None:
-        with mock.patch.object(config, "PROFILE", {"profile": "cpu"}), \
+    def test_a_machine_with_no_gpu_is_offered_the_cpu_engine(self) -> None:
+        # Until issue #81 the CPU profile could only show placeholders, so nothing was
+        # offered. Now it paints; the offer is marked `cpu` so the first-run card can stay
+        # quiet and leave the 11 GB download to Settings.
+        with mock.patch.object(enginesetup.sys, "platform", "win32"), \
+                mock.patch.object(config, "PROFILE", {"profile": "cpu"}), \
+                mock.patch("murmur.profile._apple_silicon", return_value=False), \
                 mock.patch.object(enginesetup, "script_path", return_value=Path("setup.ps1")), \
                 mock.patch.object(enginesetup, "installed", return_value=False):
-            self.assertFalse(enginesetup.needed())
+            self.assertTrue(enginesetup.needed())
+            self.assertTrue(enginesetup.on_cpu())
 
     def test_a_gpu_machine_without_a_venv_needs_it(self) -> None:
         # The offer is Windows-only (macOS paints through mflux, Linux has no script), so a

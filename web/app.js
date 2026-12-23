@@ -450,6 +450,12 @@ function paintEngineSetup(setup) {
     }
   }
   if (get) get.hidden = !(setup && setup.available && setup.needed && !setup.installed);
+  if (state && setup && setup.cpu && setup.available && !setup.installed
+      && !(setup.run && (setup.run.running || setup.run.error))) {
+    // Offered, never pushed: the first-run card skips the CPU (see prepareEngine).
+    state.textContent = 'Not set up. Stills here paint on the CPU, a few minutes each, '
+      + 'after a one-time download of about 11 GB.';
+  }
 }
 
 function hideEngineSetup() {
@@ -516,7 +522,9 @@ async function startEngineSetup() {
 async function prepareEngine(showCard) {
   const setup = await engineSetupStatus();
   paintEngineSetup(setup);
-  if (showCard && setup.needed) {
+  // A CPU machine is offered the setup in Settings, not on first run: eleven gigabytes for
+  // stills that take minutes each is the reader's decision to go looking for.
+  if (showCard && setup.needed && !setup.cpu) {
     const card = $('#engineSetup');
     if (card) card.hidden = false;
   }
@@ -2831,7 +2839,8 @@ function sceneActivityLabel(act) {
       break;
     case 'planning': text = `Planning ${where}`; break;
     case 'reference': text = 'Painting the character reference'; break;
-    case 'painting': text = `Painting ${where}`; break;
+    case 'painting': text = `Painting ${where}${paintStage(act)}`; break;
+    case 'cancelled': text = `Cancelled ${where}`; break;
     case 'cleanup': text = `Cleaning up ${where}`; break;
     case 'polishing': text = `Polishing ${where}`; break;
     case 'placeholder': text = 'No stills engine on this machine — placeholder scene'; break;
@@ -2841,7 +2850,30 @@ function sceneActivityLabel(act) {
   }
   const queued = Math.max(0, (act.queued || 0) - (act.active || 0));
   if (queued && CINEMA_PHASES.has(act.phase)) text += ` · ${queued} queued`;
+  const elapsed = stillElapsed(act);
+  if (elapsed) text += ` · ${elapsed}`;
   return text;
+}
+
+/* What the painter itself reported for the still in hand (issue #81). On a GPU the
+   stages pass in a second or two; on the CPU each is minutes, and without them a
+   working paint looked exactly like a hung one. */
+function paintStage(act) {
+  if (act.stage === 'prompt') return ' — reading the prompt';
+  if (act.stage === 'step' && act.steps) return ` — step ${act.step} of ${act.steps}`;
+  if (act.stage === 'decode') return ' — finishing';
+  return '';
+}
+
+/* Time on this still, from the server's own clock (startedAt and now come from the
+   same machine, so a remote reader's clock cannot skew it). Quiet for the first
+   twenty seconds: a GPU still is done before a counter would mean anything. */
+function stillElapsed(act) {
+  if (!CINEMA_PHASES.has(act.phase) || !act.startedAt || !act.now) return '';
+  const seconds = Math.floor(act.now - act.startedAt);
+  if (seconds < 20) return '';
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function updateCinemaEngine(act) {
@@ -2867,11 +2899,25 @@ function setCinemaBusy(busy) {
   fill.style.width = busy ? '' : '0%';
 }
 
+/* A real fraction only when the painter counted the steps; otherwise the sliding
+   hint, never a percentage the server cannot back up. */
+function setCinemaProgress(act) {
+  const bar = $('.cinema-progress');
+  const fill = $('#cinemaProgressFill');
+  if (!act.determinate || !bar || !fill) {
+    setCinemaBusy(act.busy !== false);
+    return;
+  }
+  bar.classList.remove('is-busy');
+  fill.style.width = `${Math.round((100 * (act.step || 0)) / act.steps)}%`;
+}
+
 function showCinemaScene(chapter, scene) {
   const key = `${chapter}:${scene.index}`;
   const loading = $('#cinemaLoading');
   const label = $('#cinemaLoadingText');
   const retry = $('#cinemaRetry');
+  const cancel = $('#cinemaCancel');
   const image = $('#cinemaImage');
 
   const cached = state.cinema.cache.get(key);
@@ -2886,6 +2932,35 @@ function showCinemaScene(chapter, scene) {
   const token = state.cinema.sceneToken;
   image.classList.remove('is-ready');
   if (retry) retry.hidden = true;
+  const offerRetry = () => {
+    if (!retry) return;
+    retry.hidden = false;
+    retry.onclick = () => {
+      state.cinema.sceneToken += 1;
+      showCinemaScene(chapter, scene);
+    };
+  };
+  if (cancel) {
+    cancel.hidden = false;
+    // Cancel stops polling first, so no answer that was already on its way can queue
+    // the scene again; then the server drops this book's queue and the still in hand.
+    cancel.onclick = async () => {
+      state.cinema.sceneToken += 1;
+      cancel.hidden = true;
+      setCinemaBusy(false);
+      label.textContent = 'Cancelled — Retry paints this scene again';
+      offerRetry();
+      try {
+        await api('/api/film/scene/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ doc: state.doc.id }),
+        });
+      } catch (err) {
+        toast(err.message || 'Could not cancel the scene', 'error');
+      }
+    };
+  }
 
   const attempt = async () => {
     if (token !== state.cinema.sceneToken) return;
@@ -2899,6 +2974,7 @@ function showCinemaScene(chapter, scene) {
     } catch (err) {
       if (token !== state.cinema.sceneToken) return;
       loading.hidden = true;
+      if (cancel) cancel.hidden = true;
       setCinemaBusy(false);
       toast(err.message || 'Could not paint that scene', 'error');
       return;
@@ -2912,6 +2988,7 @@ function showCinemaScene(chapter, scene) {
       state.cinema.cache.set(key, data.url);
       setCinemaImage(data.url);
       loading.hidden = true;
+      if (cancel) cancel.hidden = true;
       setCinemaBusy(false);
       if (data.placeholder) {
         const chip = $('#cinemaEngine');
@@ -2926,16 +3003,11 @@ function showCinemaScene(chapter, scene) {
 
     loading.hidden = false;
     if (!state.cinema.preparing) label.textContent = sceneActivityLabel(act);
-    setCinemaBusy(act.busy !== false);
+    setCinemaProgress(act);
     if (act.phase === 'failed') {
       setCinemaBusy(false);
-      if (retry) {
-        retry.hidden = false;
-        retry.onclick = () => {
-          state.cinema.sceneToken += 1;
-          showCinemaScene(chapter, scene);
-        };
-      }
+      if (cancel) cancel.hidden = true;
+      offerRetry();
       toast(act.error || 'Could not paint that scene', 'error');
       return;
     }
@@ -3457,9 +3529,17 @@ async function makeFilm() {
   }
   const auto = !!state.settings.autoFilms;
   if (!auto) {
-    const perImage = state.settings.filmQuality === 'fast' ? 35 : 120;
+    let perImage = state.settings.filmQuality === 'fast' ? 35 : 120;
+    let quality = state.settings.filmQuality === 'fast' ? 'Fast' : 'High / manga · 1080p';
+    try {
+      // The CPU profile has one size and its own time per still, measured.
+      const engine = await api('/api/engine');
+      if (engine.cpu && engine.cpuEstimate) {
+        perImage = engine.cpuEstimate.seconds;
+        quality = `CPU · ${engine.cpuEstimate.width}x${engine.cpuEstimate.height}`;
+      }
+    } catch (_) { /* the GPU figures above are the fallback */ }
     const minutes = Math.max(1, Math.round(((plan.scenes || []).length * perImage) / 60));
-    const quality = state.settings.filmQuality === 'fast' ? 'Fast' : 'High / manga · 1080p';
     if (!confirm(
       `Create a film for chapter ${chapter + 1}?\n\n` +
       `${(plan.scenes || []).length} key images · ${quality}\n` +

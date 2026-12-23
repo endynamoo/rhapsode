@@ -6,6 +6,8 @@
 // function that needs something new has to ask for it here.
 export function createSettingsView(deps) {
   const { $, $$, api, state, toast, syncVoiceSelects, renderPage, sceneActivityLabel } = deps;
+  // Whether the active engine profile paints on the CPU; set by refreshEngine.
+  let engineOnCpu = false;
 
   function applySettings() {
     const s = state.settings;
@@ -37,9 +39,10 @@ export function createSettingsView(deps) {
     $('#setHighlightWords').setAttribute('aria-checked', String(s.highlightWords !== false));
     const librarian = $('#setLibrarian');
     if (librarian) librarian.setAttribute('aria-checked', String(s.librarianEnabled === true));
-    $('#setPolish').setAttribute('aria-checked', String(s.polishStills !== false));
+    // On the CPU profile both passes are off whatever the saved setting says (issue #81).
+    $('#setPolish').setAttribute('aria-checked', String(!engineOnCpu && s.polishStills !== false));
     $('#setWarmStills').setAttribute('aria-checked', String(s.warmStills !== false));
-    $('#setPolishFaces').setAttribute('aria-checked', String(s.polishFaces === true));
+    $('#setPolishFaces').setAttribute('aria-checked', String(!engineOnCpu && s.polishFaces === true));
     $('#setAutoScenes').setAttribute('aria-checked', String(s.autoScenes !== false));
     $('#setAutoFilms').setAttribute('aria-checked', String(!!s.autoFilms));
     syncVoiceSelects();
@@ -220,6 +223,7 @@ export function createSettingsView(deps) {
       button.classList.toggle('is-active', button.dataset.engineProfile === state.profile);
       button.setAttribute('aria-checked', String(button.dataset.engineProfile === state.profile));
     });
+    applyCpuProfile(state);
     const painter = state.painter || {};
     const job = painter.last_job || {};
     const bits = [];
@@ -258,6 +262,40 @@ export function createSettingsView(deps) {
     $('#engineStatus').textContent = bits.join(' · ');
   }
 
+  /* The CPU profile (issue #81): one still size, no second passes, and the time a
+     still takes said here, before the first scene starts. */
+  function applyCpuProfile(engine) {
+    const cpu = !!engine.cpu;
+    engineOnCpu = cpu;
+    const note = $('#engineCpuNote');
+    const estimate = engine.cpuEstimate || {};
+    if (note && estimate.seconds) {
+      const minutes = Math.max(1, Math.round(estimate.seconds / 60));
+      const size = `${estimate.width}x${estimate.height}`;
+      const whose = estimate.source === 'this machine'
+        ? 'on this machine, last time'
+        : `measured on ${estimate.source}; slower processors take longer`;
+      note.textContent = cpu
+        ? `Painting on the CPU: ${size} stills, about ${minutes} min each (${whose}). `
+          + 'The first still of a session also loads the model. Polish, face repair and '
+          + 'painting ahead are off.'
+        : `No usable GPU? CPU paints ${size} stills on the processor, about ${minutes} min `
+          + `each (${whose}). Reading, narration and export never need a GPU.`;
+    }
+    const why = cpu ? 'Off on the CPU profile: each pass is another paint of several minutes' : '';
+    ['#setPolish', '#setPolishFaces'].forEach((id) => {
+      const control = $(id);
+      if (!control) return;
+      control.disabled = cpu;
+      control.title = why;
+      if (cpu) control.setAttribute('aria-checked', 'false');
+    });
+    $$('#setFilmQuality button').forEach((button) => {
+      button.disabled = cpu;
+      button.title = cpu ? 'The CPU profile paints one size' : '';
+    });
+  }
+
   async function setEngineProfile(name) {
     try {
       await api('/api/engine/profile', {
@@ -266,6 +304,12 @@ export function createSettingsView(deps) {
         body: JSON.stringify({ profile: name }),
       });
       toast(`Engine switched to ${name}`);
+      // Switching seeds reading defaults on the server (the CPU profile turns Scenes
+      // and both polish passes off), so the copy here has to be read back.
+      try {
+        Object.assign(state.settings, await api('/api/settings'));
+        applySettings();
+      } catch (_) { /* the next open of Settings reads them */ }
     } catch (err) {
       toast(`Could not switch engine: ${String(err && err.message || err)}`, 'error');
     }
